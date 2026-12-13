@@ -754,4 +754,131 @@ export function registrarUI() {
 		});
 		col.appendChild(btn);
 	});
+
+	// Compatibilidade com T20 - HUD de Ações e Painel de Efeitos (t20-acoes-hud)
+	registrarIntegracaoT20AcoesHud();
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Integração com T20 - HUD de Ações e Painel de Efeitos (t20-acoes-hud)     */
+/* -------------------------------------------------------------------------- */
+
+const T20_ACOES_HUD = "t20-acoes-hud";
+
+/** Resolve o ator/token atualmente exibido na HUD #t20ah (espelha AcoesHUD.alvo()). */
+function resolverAlvoT20AcoesHud() {
+	if (!canvas?.ready) return { actor: null, tokenDoc: null };
+
+	// 1. Token selecionado no mapa
+	const selecionado = canvas.tokens?.controlled?.find((t) => t.actor)?.document ?? null;
+	if (selecionado?.actor) {
+		return { actor: resolverAtorAlvo(selecionado.actor), tokenDoc: selecionado };
+	}
+
+	// 2. Combatente atual em combate ativo
+	const combat = game.combat;
+	const combToken = combat?.started ? combat.combatant?.token ?? null : null;
+	if (combToken?.actor) {
+		return { actor: resolverAtorAlvo(combToken.actor), tokenDoc: combToken };
+	}
+
+	// 3. Fallback sem token (personagem do jogador ou ator configurado para o Mestre na HUD)
+	let ator = null;
+	if (game.user?.isGM) {
+		try {
+			const idMestre = game.settings.get(T20_ACOES_HUD, "atorMestre");
+			if (idMestre) ator = game.actors?.get(idMestre) ?? null;
+		} catch { /* setting pode não existir em versões diferentes */ }
+	} else {
+		ator = game.user?.character
+			?? game.actors?.find((a) => a.isOwner && a.type === "character")
+			?? null;
+	}
+	return { actor: resolverAtorAlvo(ator), tokenDoc: null };
+}
+
+/** Injeta ou atualiza o botão de ação rápida de Tokens no cabeçalho da HUD #t20ah (compacto e largo). */
+function injetarBotaoT20AcoesHud(hudEl) {
+	if (!hudEl || !cfg("mostrarNoT20AcoesHud", true)) {
+		hudEl?.querySelector(".tdt20-t20ah-btn")?.remove();
+		return;
+	}
+	const cabeca = hudEl.querySelector("header.t20ah-cabeca");
+	if (!cabeca) return;
+
+	const { actor } = resolverAlvoT20AcoesHud();
+	if (!actor || !podeTrocar(actor)) {
+		cabeca.querySelector(".tdt20-t20ah-btn")?.remove();
+		return;
+	}
+
+	const config = lerConfig(actor);
+	let btn = cabeca.querySelector(".tdt20-t20ah-btn");
+	if (!btn) {
+		btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "t20ah-mini tdt20-t20ah-btn";
+		btn.innerHTML = `<i class="fa-solid fa-masks-theater"></i>`;
+		// Impede que clicar no botão inicie o arraste da barra da HUD
+		btn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+		btn.addEventListener("dblclick", (ev) => ev.stopPropagation());
+		btn.addEventListener("click", (ev) => {
+			ev.preventDefault();
+			ev.stopPropagation();
+			const atual = resolverAlvoT20AcoesHud();
+			if (!atual.actor || !podeTrocar(atual.actor)) return;
+			if (ev.shiftKey && podeConfigurar(atual.actor)) {
+				abrirGerenciador(atual.actor, { tokenDoc: atual.tokenDoc });
+			} else {
+				abrirMenuRapido(atual.actor, btn, { tokenDoc: atual.tokenDoc });
+			}
+		});
+
+		// Insere logo antes do botão de engrenagem/sliders da HUD (funciona igual nos estilos compacto e largo)
+		const ancora = cabeca.querySelector('button[data-acao="visual"]')
+			?? cabeca.querySelector("button.t20ah-mini");
+		if (ancora) ancora.before(btn);
+		else cabeca.appendChild(btn);
+	}
+
+	btn.classList.toggle("tdt20-trigger-ativo", Boolean(config.activeTriggerId));
+	btn.title = config.presets.length
+		? `Tokens Dinâmicos (${config.presets.length}) • Clique: trocar | Shift+clique: configurar`
+		: "Tokens Dinâmicos • Clique para configurar presets e triggers";
+}
+
+/** Observa a HUD #t20ah quando o módulo t20-acoes-hud está ativo. */
+function registrarIntegracaoT20AcoesHud() {
+	if (!game.modules?.get(T20_ACOES_HUD)?.active) return;
+
+	const conectar = (hudEl) => {
+		if (!hudEl || hudEl.dataset.tdt20Observado) return;
+		hudEl.dataset.tdt20Observado = "1";
+		// Observa apenas filhos diretos: reage quando #t20ah reescreve innerHTML sem loop ao injetar o botão no header
+		const obs = new MutationObserver(() => injetarBotaoT20AcoesHud(hudEl));
+		obs.observe(hudEl, { childList: true });
+		injetarBotaoT20AcoesHud(hudEl);
+	};
+
+	const existente = document.getElementById("t20ah");
+	if (existente) {
+		conectar(existente);
+	} else {
+		const bodyObs = new MutationObserver(() => {
+			const el = document.getElementById("t20ah");
+			if (el) {
+				bodyObs.disconnect();
+				conectar(el);
+			}
+		});
+		bodyObs.observe(document.body, { childList: true });
+	}
+
+	// Atualiza estado visual do botão quando presets/triggers do ator mudarem
+	Hooks.on("updateActor", (actor, changes) => {
+		if (!changes?.flags?.[MOD]) return;
+		const hudEl = document.getElementById("t20ah");
+		if (hudEl) injetarBotaoT20AcoesHud(hudEl);
+	});
+}
+

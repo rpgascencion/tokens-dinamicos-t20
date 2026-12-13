@@ -138,6 +138,14 @@ export function registrarSettings() {
 		type: Boolean,
 		default: true
 	});
+	game.settings.register(MOD, "mostrarNoT20AcoesHud", {
+		name: "TDT20.Config.AcoesHudNome",
+		hint: "TDT20.Config.AcoesHudDica",
+		scope: "client",
+		config: true,
+		type: Boolean,
+		default: true
+	});
 	game.settings.register(MOD, "notificarTroca", {
 		name: "TDT20.Config.NotificarNome",
 		hint: "TDT20.Config.NotificarDica",

@@ -4,7 +4,8 @@ Módulo leve para **Foundry VTT (v12–v14)** e sistema **Tormenta20** que adici
 
 ## Funcionalidades
 
-- **Botão "Tokens" no cabeçalho da ficha** (compatível com a ficha padrão do T20, **Ficha Hayd** do `t20-hayd-ui` e fichas AppV2 na v14) e **atalho no Token HUD** (botão direito no token no mapa):
+- **Botão "Tokens" no cabeçalho da ficha, no Token HUD e no `T20 - HUD de Ações` (`t20-acoes-hud`):**
+  - Compatível com a ficha padrão do T20, **Ficha Hayd** (`t20-hayd-ui`), fichas AppV2 na v14, Token HUD padrão e ambos os estilos (**compacto** e **largo**) do módulo `T20 - HUD de Ações e Painel de Efeitos`.
   - **Clique esquerdo:** abre o popover de troca rápida em 1 clique com miniaturas circulares.
   - **Shift + clique** (ou botão *Configurar*): abre o gerenciador completo de presets e triggers.
 - **Presets completos por personagem:**

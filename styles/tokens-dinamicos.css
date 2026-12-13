@@ -23,10 +23,16 @@
 	gap: 4px;
 }
 
+/* Botão integrado na HUD do módulo t20-acoes-hud (compacto e largo) */
+#t20ah .t20ah-mini.tdt20-t20ah-btn.tdt20-trigger-ativo {
+	color: #c79bff;
+	text-shadow: 0 0 6px rgba(155, 89, 255, 0.75);
+}
+
 /* ==================== Popover de Troca Rápida ==================== */
 .tdt20-popover {
 	position: fixed;
-	z-index: 10000;
+	z-index: 10050;
 	width: 310px;
 	max-width: calc(100vw - 24px);
 	background: var(--tdt-bg);
