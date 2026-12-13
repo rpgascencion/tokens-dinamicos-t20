@@ -1,0 +1,26 @@
+{
+  "TDT20": {
+    "Titulo": "Tokens",
+    "TituloCompleto": "Dynamic Tokens",
+    "Gerenciar": "Configure Presets & Triggers",
+    "SemPresets": "No token presets yet.",
+    "Original": "Original",
+    "Padrao": "Default",
+    "PorTrigger": "Active by trigger",
+    "Salvar": "Save",
+    "SalvarEAplicar": "Save & Re-evaluate",
+    "Cancelar": "Cancel",
+    "NovoPreset": "New Preset",
+    "CapturarAtual": "Capture Current Token",
+    "Config": {
+      "CabecalhoNome": "Show button in sheet header",
+      "CabecalhoDica": "Shows the 'Tokens' button in the actor sheet title bar for quick switching and setup.",
+      "HudNome": "Show shortcut in Token HUD",
+      "HudDica": "Shows a quick-switch button when right-clicking a token on the canvas.",
+      "NotificarNome": "Notify trigger switches",
+      "NotificarDica": "Shows a brief notification when an Active Effect or equipped item automatically switches the token.",
+      "JogadoresNome": "Allow players to configure",
+      "JogadoresDica": "Allows players to configure token presets and triggers on actors they own."
+    }
+  }
+}

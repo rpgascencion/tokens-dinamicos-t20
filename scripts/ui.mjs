@@ -1,0 +1,754 @@
+/**
+ * Interface do usuário do Tokens Dinâmicos (T20):
+ *  - Botão "Tokens" no cabeçalho da ficha (AppV1 + AppV2, compatível com Ficha Hayd e fichas padrão T20)
+ *  - Atalho no Token HUD (botão direito no token no mapa)
+ *  - Popover flutuante de troca em 1 clique
+ *  - Janela de configuração de Presets, Triggers (Efeito Ativo e Item Equipado) e integração Tokenizer 1/2
+ */
+import {
+	MOD, cfg, podeConfigurar, podeTrocar, lerConfig, salvarConfig,
+	criarPresetVazio, criarTriggerVazio
+} from "./config.mjs";
+import {
+	coletarEstadoAtor, condicaoSatisfeita, avaliarTriggers,
+	capturarSnapshotAtor, aplicarPresetNoAtor, restaurarOriginalNoAtor,
+	reavaliarTriggersAtor, resolverAtorAlvo
+} from "./triggers.mjs";
+import {
+	detectarTokenizers, editarComTokenizer2, editarComTokenizer1,
+	lerCamadasTokenizer2DoAtor, abrirFilePicker
+} from "./tokenizer-bridge.mjs";
+
+const esc = (s) => String(s ?? "")
+	.replace(/&/g, "&amp;")
+	.replace(/</g, "&lt;")
+	.replace(/>/g, "&gt;")
+	.replace(/"/g, "&quot;");
+
+let popoverAtual = null;
+const janelasAbertas = new Map();
+
+/** Fecha o popover rápido se houver algum aberto. */
+export function fecharMenuRapido() {
+	if (!popoverAtual) return;
+	popoverAtual.cleanup?.();
+	popoverAtual.el?.remove();
+	popoverAtual = null;
+}
+
+/**
+ * Abre o popover flutuante de troca rápida de tokens ancorado próximo ao botão clicado.
+ */
+export function abrirMenuRapido(actor, anchorEl, { tokenDoc = null } = {}) {
+	const alvo = resolverAtorAlvo(actor);
+	if (!alvo || !podeTrocar(alvo)) return;
+
+	// Se clicar no mesmo botão com o popover já aberto, apenas fecha (toggle)
+	if (popoverAtual && popoverAtual.anchorEl === anchorEl) {
+		fecharMenuRapido();
+		return;
+	}
+	fecharMenuRapido();
+
+	const config = lerConfig(alvo);
+	if (!config.presets.length) {
+		if (podeConfigurar(alvo)) abrirGerenciador(alvo, { tokenDoc });
+		else ui.notifications?.info("Este personagem ainda não possui tokens predefinidos.");
+		return;
+	}
+
+	const pop = document.createElement("div");
+	pop.className = "tdt20-popover";
+	pop.setAttribute("role", "dialog");
+	pop.setAttribute("aria-label", `Tokens de ${alvo.name}`);
+
+	const estado = coletarEstadoAtor(alvo);
+	const cardsHtml = config.presets.map((p) => {
+		const ativo = config.activePresetId === p.id;
+		const porTrigger = config.activeTriggerId === p.id;
+		const temTrigger = (p.triggers ?? []).some((t) => t.alvo?.trim());
+		const badges = [];
+		if (porTrigger) badges.push(`<span class="tdt20-badge trigger" title="Ativo automaticamente por trigger"><i class="fa-solid fa-bolt"></i></span>`);
+		else if (temTrigger) badges.push(`<span class="tdt20-badge has-trigger" title="Possui trigger automático"><i class="fa-solid fa-bolt"></i></span>`);
+		if (p.padrao) badges.push(`<span class="tdt20-badge padrao" title="Preset padrão"><i class="fa-solid fa-star"></i></span>`);
+
+		const resumoTrigger = (p.triggers ?? [])
+			.filter((t) => t.alvo?.trim())
+			.map((t) => `${t.negar ? "NÃO " : ""}${t.tipo === "item" ? "Item" : "Efeito"}: ${t.alvo}`)
+			.join(p.modoTrigger === "any" ? " OU " : " E ");
+		const dica = [
+			p.nome,
+			p.aplicarAvatar && p.avatarSrc ? "• Troca retrato" : "",
+			p.aplicarEscala ? `• Escala ${p.escala}x` : "",
+			resumoTrigger ? `• Trigger: ${resumoTrigger}` : ""
+		].filter(Boolean).join("\n");
+
+		return `
+			<button type="button" class="tdt20-card ${ativo ? "ativo" : ""} ${porTrigger ? "por-trigger" : ""}"
+				data-preset-id="${esc(p.id)}" title="${esc(dica)}">
+				<div class="tdt20-thumb-wrap">
+					<img src="${esc(p.tokenSrc || "icons/svg/mystery-man.svg")}" alt="${esc(p.nome)}" />
+					<div class="tdt20-badges">${badges.join("")}</div>
+				</div>
+				<span class="tdt20-card-nome">${esc(p.nome)}</span>
+			</button>`;
+	}).join("");
+
+	const btnOriginal = config.originalBackup
+		? `<button type="button" class="tdt20-pop-btn" data-acao="original" title="Restaurar aparência original antes das trocas">
+				<i class="fa-solid fa-rotate-left"></i> ${esc(game.i18n.localize("TDT20.Original"))}
+		   </button>`
+		: "";
+	const btnConfig = podeConfigurar(alvo)
+		? `<button type="button" class="tdt20-pop-btn primario" data-acao="configurar">
+				<i class="fa-solid fa-gear"></i> Configurar
+		   </button>`
+		: "";
+
+	pop.innerHTML = `
+		<div class="tdt20-pop-header">
+			<span><i class="fa-solid fa-masks-theater"></i> ${esc(alvo.name)}</span>
+			<button type="button" class="tdt20-pop-close" data-acao="fechar" title="Fechar">&times;</button>
+		</div>
+		<div class="tdt20-pop-grid">${cardsHtml}</div>
+		<div class="tdt20-pop-footer">
+			${btnOriginal}
+			${btnConfig}
+		</div>`;
+
+	document.body.appendChild(pop);
+
+	// Posiciona ancorado abaixo do botão, sem vazar da janela do navegador
+	const rect = anchorEl?.getBoundingClientRect?.() ?? { left: window.innerWidth / 2 - 140, bottom: 120, top: 90, right: window.innerWidth / 2 };
+	const popRect = pop.getBoundingClientRect();
+	let left = Math.min(rect.left, window.innerWidth - popRect.width - 12);
+	left = Math.max(12, left);
+	let top = rect.bottom + 6;
+	if (top + popRect.height > window.innerHeight - 12) {
+		top = Math.max(12, rect.top - popRect.height - 6);
+	}
+	pop.style.left = `${Math.round(left)}px`;
+	pop.style.top = `${Math.round(top)}px`;
+
+	// Eventos internos do popover
+	pop.addEventListener("click", async (ev) => {
+		const btnPreset = ev.target.closest("[data-preset-id]");
+		if (btnPreset) {
+			const id = btnPreset.dataset.presetId;
+			const preset = config.presets.find((p) => p.id === id);
+			fecharMenuRapido();
+			if (preset) {
+				await aplicarPresetNoAtor(alvo, preset, { porTrigger: false, atualizarBase: true, tokenDoc });
+			}
+			return;
+		}
+		const acao = ev.target.closest("[data-acao]")?.dataset.acao;
+		if (acao === "fechar") {
+			fecharMenuRapido();
+		} else if (acao === "original") {
+			fecharMenuRapido();
+			await restaurarOriginalNoAtor(alvo, { tokenDoc });
+		} else if (acao === "configurar") {
+			fecharMenuRapido();
+			abrirGerenciador(alvo, { tokenDoc });
+		}
+	});
+
+	const onDocClick = (ev) => {
+		if (pop.contains(ev.target) || anchorEl?.contains?.(ev.target)) return;
+		fecharMenuRapido();
+	};
+	const onKeyDown = (ev) => {
+		if (ev.key === "Escape") fecharMenuRapido();
+	};
+
+	setTimeout(() => {
+		document.addEventListener("pointerdown", onDocClick, true);
+		document.addEventListener("keydown", onKeyDown, true);
+	}, 0);
+
+	popoverAtual = {
+		el: pop,
+		anchorEl,
+		cleanup: () => {
+			document.removeEventListener("pointerdown", onDocClick, true);
+			document.removeEventListener("keydown", onKeyDown, true);
+		}
+	};
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Janela de Configuração (ApplicationV2 — compatível com Foundry v12/13/14) */
+/* -------------------------------------------------------------------------- */
+
+function criarClasseGerenciador() {
+	const BaseApp = globalThis.foundry?.applications?.api?.ApplicationV2;
+	if (!BaseApp) return null;
+
+	return class GerenciadorTokensDinamicos extends BaseApp {
+		static DEFAULT_OPTIONS = {
+			id: "tdt20-gerenciador",
+			classes: ["tdt20-app"],
+			tag: "div",
+			position: { width: 640, height: 640 },
+			window: {
+				title: "Tokens Dinâmicos (T20)",
+				icon: "fa-solid fa-masks-theater",
+				resizable: true
+			}
+		};
+
+		constructor(actor, { tokenDoc = null } = {}) {
+			super({ id: `tdt20-gerenciador-${actor.id}` });
+			this.actor = actor;
+			this.tokenDoc = tokenDoc;
+			this.draft = lerConfig(actor);
+			if (!this.draft.originalBackup) {
+				this.draft.originalBackup = capturarSnapshotAtor(actor);
+			}
+		}
+
+		get title() {
+			return `Tokens Dinâmicos — ${this.actor.name}`;
+		}
+
+		/** Coleta sugestões reais de efeitos e itens do ator para os datalists. */
+		_sugestoes() {
+			const efeitos = new Set();
+			const itens = new Set();
+
+			for (const ef of this.actor.effects ?? []) {
+				if (ef?.name) efeitos.add(ef.name);
+			}
+			for (const item of this.actor.items ?? []) {
+				if (!item?.name) continue;
+				if (["arma", "equipamento", "tesouro", "consumivel"].includes(item.type)) {
+					itens.add(item.name);
+				}
+				for (const ef of item.effects ?? []) {
+					if (ef?.name) efeitos.add(ef.name);
+				}
+			}
+			for (const st of CONFIG?.statusEffects ?? []) {
+				if (st?.id) efeitos.add(st.id);
+				const loc = st?.name ? game.i18n?.localize?.(st.name) : "";
+				if (loc) efeitos.add(loc);
+			}
+
+			return {
+				efeitos: [...efeitos].sort((a, b) => a.localeCompare(b, "pt-BR")),
+				itens: [...itens].sort((a, b) => a.localeCompare(b, "pt-BR"))
+			};
+		}
+
+		async _renderHTML() {
+			const tk = detectarTokenizers();
+			const estado = coletarEstadoAtor(this.actor);
+			const simulacao = avaliarTriggers(this.draft, estado);
+			const { efeitos, itens } = this._sugestoes();
+			const dlEfeitosId = `tdt20-dl-ef-${this.actor.id}`;
+			const dlItensId = `tdt20-dl-it-${this.actor.id}`;
+
+			const statusTk = [];
+			if (tk.temT2) statusTk.push(`<span class="tdt20-chip ok"><i class="fa-solid fa-check"></i> Tokenizer 2</span>`);
+			if (tk.temT1) statusTk.push(`<span class="tdt20-chip ok"><i class="fa-solid fa-check"></i> Tokenizer</span>`);
+			if (!tk.disponivel) statusTk.push(`<span class="tdt20-chip"><i class="fa-solid fa-folder-open"></i> FilePicker nativo</span>`);
+
+			let textoPreview = "Nenhum trigger ativo agora — mantém o preset manual/padrão.";
+			if (simulacao?.acao === "trigger") {
+				textoPreview = `Trigger ativo agora: <strong>${esc(simulacao.preset.nome)}</strong>`;
+			}
+
+			const presetsHtml = this.draft.presets.length
+				? this.draft.presets.map((p, idx) => this._renderPresetCard(p, idx, estado, tk, dlEfeitosId, dlItensId)).join("")
+				: `<div class="tdt20-vazio">
+						<i class="fa-solid fa-masks-theater"></i>
+						<p>Nenhum token predefinido ainda.</p>
+						<p class="tdt20-hint">Clique em <b>Capturar Token Atual</b> para salvar a aparência padrão e depois em <b>Novo Preset</b> para criar suas formas alternativas e triggers.</p>
+				   </div>`;
+
+			const wrapper = document.createElement("div");
+			wrapper.className = "tdt20-manager";
+			wrapper.innerHTML = `
+				<datalist id="${dlEfeitosId}">${efeitos.map((e) => `<option value="${esc(e)}"></option>`).join("")}</datalist>
+				<datalist id="${dlItensId}">${itens.map((i) => `<option value="${esc(i)}"></option>`).join("")}</datalist>
+
+				<div class="tdt20-toolbar">
+					<div class="tdt20-toolbar-acoes">
+						<button type="button" class="tdt20-btn primario" data-acao="novo-preset">
+							<i class="fa-solid fa-plus"></i> Novo Preset
+						</button>
+						<button type="button" class="tdt20-btn" data-acao="capturar-atual">
+							<i class="fa-solid fa-camera"></i> Capturar Token Atual
+						</button>
+					</div>
+					<div class="tdt20-toolbar-chips">${statusTk.join("")}</div>
+				</div>
+
+				<div class="tdt20-lista">${presetsHtml}</div>
+
+				<div class="tdt20-preview-bar">
+					<i class="fa-solid fa-bolt"></i>
+					<span>${textoPreview}</span>
+				</div>
+
+				<div class="tdt20-footer">
+					<button type="button" class="tdt20-btn" data-acao="cancelar">Cancelar</button>
+					<div class="tdt20-footer-dir">
+						<button type="button" class="tdt20-btn" data-acao="salvar">
+							<i class="fa-solid fa-floppy-disk"></i> Salvar
+						</button>
+						<button type="button" class="tdt20-btn primario" data-acao="salvar-aplicar">
+							<i class="fa-solid fa-check"></i> Salvar e Reavaliar
+						</button>
+					</div>
+				</div>`;
+
+			return wrapper;
+		}
+
+		_renderPresetCard(p, idx, estado, tk, dlEfeitosId, dlItensId) {
+			const total = this.draft.presets.length;
+			const btnT2 = tk.temT2
+				? `<button type="button" class="tdt20-btn-mini" data-acao="abrir-t2" title="Editar/criar este preset no Tokenizer 2 (preserva camadas e anel dinâmico)"><i class="fa-solid fa-wand-magic-sparkles"></i> T2</button>`
+				: "";
+			const btnT1 = tk.temT1
+				? `<button type="button" class="tdt20-btn-mini" data-acao="abrir-t1" title="Editar/criar este preset no Tokenizer"><i class="fa-solid fa-user-circle"></i> Tk</button>`
+				: "";
+
+			const chipT2 = (p.ring?.enabled || p.tokenizer2Stack)
+				? `<span class="tdt20-chip ok tdt20-chip-t2">
+						<i class="fa-solid fa-ring"></i> ${p.ring?.enabled ? "Anel Dinâmico" : "Camadas T2"}
+						<button type="button" class="tdt20-chip-x" data-acao="limpar-t2" title="Limpar dados do Tokenizer 2">&times;</button>
+				   </span>`
+				: "";
+
+			const triggersHtml = (p.triggers ?? []).map((t) => {
+				const ativoAgora = t.alvo?.trim() ? condicaoSatisfeita(t, estado) : false;
+				const dlId = t.tipo === "item" ? dlItensId : dlEfeitosId;
+				const placeholder = t.tipo === "item"
+					? "Nome do item (ex: Máscara, Espada...)"
+					: "Nome do efeito ou condição (ex: Fúria, Olhos de Energia...)";
+				return `
+					<div class="tdt20-trigger-row" data-trigger-id="${esc(t.id)}">
+						<select data-tfield="tipo" title="Tipo de gatilho">
+							<option value="efeito" ${t.tipo === "efeito" ? "selected" : ""}>Efeito Ativo</option>
+							<option value="item" ${t.tipo === "item" ? "selected" : ""}>Item Equipado</option>
+						</select>
+						<select data-tfield="negar" title="Condição">
+							<option value="0" ${!t.negar ? "selected" : ""}>${t.tipo === "item" ? "Equipado" : "Ativo"}</option>
+							<option value="1" ${t.negar ? "selected" : ""}>${t.tipo === "item" ? "Desequipado" : "Inativo"}</option>
+						</select>
+						<input type="text" data-tfield="alvo" list="${dlId}" value="${esc(t.alvo)}" placeholder="${esc(placeholder)}" />
+						<span class="tdt20-status-dot ${ativoAgora ? "on" : "off"}" title="${ativoAgora ? "Condição satisfeita agora no ator" : "Condição NÃO satisfeita agora"}"></span>
+						<button type="button" class="tdt20-icon-btn danger" data-acao="remover-trigger" title="Remover trigger"><i class="fa-solid fa-xmark"></i></button>
+					</div>`;
+			}).join("");
+
+			return `
+				<section class="tdt20-preset-card" data-preset-id="${esc(p.id)}">
+					<div class="tdt20-preset-head">
+						<img class="tdt20-preset-thumb" src="${esc(p.tokenSrc || "icons/svg/mystery-man.svg")}" alt="${esc(p.nome)}" />
+						<input type="text" class="tdt20-nome-input" data-field="nome" value="${esc(p.nome)}" placeholder="Nome da forma (ex: Com Máscara)" />
+						<label class="tdt20-prio-box" title="Prioridade quando mais de um trigger está ativo ao mesmo tempo (maior número vence)">
+							Prio
+							<input type="number" data-field="prioridade" value="${Number(p.prioridade) || 0}" step="1" />
+						</label>
+						<div class="tdt20-head-btns">
+							<button type="button" class="tdt20-icon-btn ${p.padrao ? "star-on" : ""}" data-acao="marcar-padrao" title="Marcar como preset padrão (usado quando triggers desativam)">
+								<i class="fa-solid fa-star"></i>
+							</button>
+							<button type="button" class="tdt20-icon-btn" data-acao="aplicar-agora" title="Aplicar este preset agora no ator">
+								<i class="fa-solid fa-play"></i>
+							</button>
+							<button type="button" class="tdt20-icon-btn" data-acao="subir" ${idx === 0 ? "disabled" : ""} title="Mover para cima">
+								<i class="fa-solid fa-chevron-up"></i>
+							</button>
+							<button type="button" class="tdt20-icon-btn" data-acao="descer" ${idx === total - 1 ? "disabled" : ""} title="Mover para baixo">
+								<i class="fa-solid fa-chevron-down"></i>
+							</button>
+							<button type="button" class="tdt20-icon-btn" data-acao="duplicar" title="Duplicar preset">
+								<i class="fa-solid fa-copy"></i>
+							</button>
+							<button type="button" class="tdt20-icon-btn danger" data-acao="excluir" title="Excluir preset">
+								<i class="fa-solid fa-trash"></i>
+							</button>
+						</div>
+					</div>
+
+					<div class="tdt20-row">
+						<label class="tdt20-lbl">Token</label>
+						<input type="text" data-field="tokenSrc" value="${esc(p.tokenSrc)}" placeholder="Caminho da imagem do token (.webp / .png / .webm)" />
+						<button type="button" class="tdt20-btn-mini" data-acao="picker-token" title="Escolher arquivo do token"><i class="fa-solid fa-folder-open"></i></button>
+						${btnT2}
+						${btnT1}
+					</div>
+
+					<div class="tdt20-extras-toggles">
+						<label class="tdt20-check">
+							<input type="checkbox" data-field="aplicarAvatar" ${p.aplicarAvatar ? "checked" : ""} />
+							Trocar retrato (avatar)
+						</label>
+						<label class="tdt20-check">
+							<input type="checkbox" data-field="aplicarEscala" ${p.aplicarEscala ? "checked" : ""} />
+							Trocar escala / tamanho
+						</label>
+						${chipT2}
+					</div>
+
+					${p.aplicarAvatar ? `
+						<div class="tdt20-row">
+							<label class="tdt20-lbl">Retrato</label>
+							<input type="text" data-field="avatarSrc" value="${esc(p.avatarSrc)}" placeholder="Caminho da imagem de retrato (actor.img)" />
+							<button type="button" class="tdt20-btn-mini" data-acao="picker-avatar" title="Escolher imagem de retrato"><i class="fa-solid fa-folder-open"></i></button>
+						</div>` : ""}
+
+					${p.aplicarEscala ? `
+						<div class="tdt20-row tdt20-escala-row">
+							<label class="tdt20-lbl">Escala</label>
+							<input type="number" data-field="escala" value="${p.escala ?? 1}" min="0.2" max="5" step="0.1" title="Escala da imagem (ex: 1, 1.3, 2)" />
+							<label class="tdt20-sublbl">Largura (q)</label>
+							<input type="number" data-field="largura" value="${p.largura ?? ""}" min="0.5" max="10" step="0.5" placeholder="atual" title="Largura no grid em quadrados (vazio = não altera)" />
+							<label class="tdt20-sublbl">Altura (q)</label>
+							<input type="number" data-field="altura" value="${p.altura ?? ""}" min="0.5" max="10" step="0.5" placeholder="atual" title="Altura no grid em quadrados (vazio = não altera)" />
+						</div>` : ""}
+
+					<div class="tdt20-triggers-box">
+						<div class="tdt20-triggers-head">
+							<span><i class="fa-solid fa-bolt"></i> Triggers Automáticos</span>
+							<div class="tdt20-triggers-ctrl">
+								${(p.triggers?.length ?? 0) > 1 ? `
+									<select data-field="modoTrigger" title="Como combinar múltiplos triggers neste preset">
+										<option value="all" ${p.modoTrigger !== "any" ? "selected" : ""}>Todas (E)</option>
+										<option value="any" ${p.modoTrigger === "any" ? "selected" : ""}>Qualquer uma (OU)</option>
+									</select>` : ""}
+								<button type="button" class="tdt20-btn-mini" data-acao="add-trigger">
+									<i class="fa-solid fa-plus"></i> Trigger
+								</button>
+							</div>
+						</div>
+						<div class="tdt20-triggers-list">
+							${triggersHtml || `<div class="tdt20-triggers-vazio">Sem triggers — troca somente manual pelo botão.</div>`}
+						</div>
+					</div>
+				</section>`;
+		}
+
+		_replaceHTML(result, content) {
+			content.replaceChildren(result);
+			this._ligarEventos(content);
+		}
+
+		_encontrarPreset(el) {
+			const card = el.closest("[data-preset-id]");
+			const id = card?.dataset.presetId;
+			const idx = this.draft.presets.findIndex((p) => p.id === id);
+			return idx >= 0 ? { preset: this.draft.presets[idx], idx, card } : null;
+		}
+
+		_ligarEventos(root) {
+			// Inputs dos campos do preset e triggers
+			root.addEventListener("change", (ev) => {
+				const target = ev.target;
+				const encontrado = this._encontrarPreset(target);
+				if (!encontrado) return;
+				const { preset } = encontrado;
+
+				if (target.dataset.field) {
+					const f = target.dataset.field;
+					if (target.type === "checkbox") {
+						preset[f] = target.checked;
+						this.render({ force: true });
+					} else if (f === "prioridade") {
+						preset.prioridade = Number(target.value) || 0;
+						this.render({ force: true });
+					} else if (f === "escala") {
+						const v = Number(target.value);
+						preset.escala = Number.isFinite(v) && v > 0 ? v : 1;
+					} else if (f === "largura" || f === "altura") {
+						const v = Number(target.value);
+						preset[f] = target.value.trim() !== "" && Number.isFinite(v) && v > 0 ? v : null;
+					} else {
+						preset[f] = target.value;
+						if (f === "tokenSrc" || f === "modoTrigger") this.render({ force: true });
+					}
+					return;
+				}
+
+				if (target.dataset.tfield) {
+					const row = target.closest("[data-trigger-id]");
+					const trg = preset.triggers?.find((t) => t.id === row?.dataset.triggerId);
+					if (!trg) return;
+					const tf = target.dataset.tfield;
+					if (tf === "negar") trg.negar = target.value === "1";
+					else trg[tf] = target.value;
+					this.render({ force: true });
+				}
+			});
+
+			// Atualiza preview de nome/alvo sem precisar perder foco se apertar salvar direto
+			root.addEventListener("input", (ev) => {
+				const target = ev.target;
+				const encontrado = this._encontrarPreset(target);
+				if (!encontrado) return;
+				const { preset } = encontrado;
+				if (target.dataset.field === "nome" || target.dataset.field === "tokenSrc" || target.dataset.field === "avatarSrc") {
+					preset[target.dataset.field] = target.value;
+				} else if (target.dataset.tfield === "alvo") {
+					const row = target.closest("[data-trigger-id]");
+					const trg = preset.triggers?.find((t) => t.id === row?.dataset.triggerId);
+					if (trg) trg.alvo = target.value;
+				}
+			});
+
+			// Botões de ação
+			root.addEventListener("click", async (ev) => {
+				const btn = ev.target.closest("[data-acao]");
+				if (!btn) return;
+				const acao = btn.dataset.acao;
+
+				if (acao === "novo-preset") {
+					const n = this.draft.presets.length + 1;
+					this.draft.presets.push(criarPresetVazio({
+						nome: `Forma ${n}`,
+						tokenSrc: this.actor.prototypeToken?.texture?.src || "",
+						padrao: this.draft.presets.length === 0
+					}));
+					this.render({ force: true });
+					return;
+				}
+
+				if (acao === "capturar-atual") {
+					const snap = capturarSnapshotAtor(this.actor);
+					const camadas = lerCamadasTokenizer2DoAtor(this.actor);
+					const ehPrimeiro = this.draft.presets.length === 0;
+					this.draft.presets.push(criarPresetVazio({
+						nome: ehPrimeiro ? "Padrão" : `Forma ${this.draft.presets.length + 1}`,
+						tokenSrc: snap.tokenSrc,
+						avatarSrc: snap.avatarSrc,
+						aplicarAvatar: false,
+						aplicarEscala: snap.escala !== 1 || snap.largura !== 1 || snap.altura !== 1,
+						escala: snap.escala,
+						largura: snap.largura,
+						altura: snap.altura,
+						ring: snap.ring,
+						tokenizer2Stack: camadas.layerStack,
+						tokenizer2AvatarStack: camadas.avatarLayerStack,
+						padrao: ehPrimeiro
+					}));
+					this.render({ force: true });
+					return;
+				}
+
+				if (acao === "cancelar") {
+					this.close();
+					return;
+				}
+
+				if (acao === "salvar" || acao === "salvar-aplicar") {
+					await salvarConfig(this.actor, this.draft);
+					if (acao === "salvar-aplicar") {
+						await reavaliarTriggersAtor(this.actor, { forcar: true });
+					}
+					ui.notifications?.info(`Tokens Dinâmicos salvos para ${this.actor.name}.`);
+					this.close();
+					return;
+				}
+
+				const encontrado = this._encontrarPreset(btn);
+				if (!encontrado) return;
+				const { preset, idx } = encontrado;
+
+				if (acao === "marcar-padrao") {
+					const novoEstado = !preset.padrao;
+					for (const p of this.draft.presets) p.padrao = false;
+					preset.padrao = novoEstado;
+					if (novoEstado) this.draft.basePresetId = preset.id;
+					this.render({ force: true });
+				} else if (acao === "subir" && idx > 0) {
+					[this.draft.presets[idx - 1], this.draft.presets[idx]] = [this.draft.presets[idx], this.draft.presets[idx - 1]];
+					this.render({ force: true });
+				} else if (acao === "descer" && idx < this.draft.presets.length - 1) {
+					[this.draft.presets[idx + 1], this.draft.presets[idx]] = [this.draft.presets[idx], this.draft.presets[idx + 1]];
+					this.render({ force: true });
+				} else if (acao === "duplicar") {
+					const copia = criarPresetVazio({
+						...structuredClone(preset),
+						id: undefined,
+						nome: `${preset.nome} (cópia)`,
+						padrao: false,
+						triggers: (preset.triggers ?? []).map((t) => criarTriggerVazio({ ...t, id: undefined }))
+					});
+					this.draft.presets.splice(idx + 1, 0, copia);
+					this.render({ force: true });
+				} else if (acao === "excluir") {
+					this.draft.presets.splice(idx, 1);
+					if (this.draft.basePresetId === preset.id) this.draft.basePresetId = null;
+					if (this.draft.activePresetId === preset.id) this.draft.activePresetId = null;
+					if (this.draft.activeTriggerId === preset.id) this.draft.activeTriggerId = null;
+					this.render({ force: true });
+				} else if (acao === "aplicar-agora") {
+					await salvarConfig(this.actor, this.draft);
+					await aplicarPresetNoAtor(this.actor, preset, { porTrigger: false, atualizarBase: true, tokenDoc: this.tokenDoc });
+					this.draft = lerConfig(this.actor);
+					this.render({ force: true });
+				} else if (acao === "picker-token") {
+					abrirFilePicker(preset.tokenSrc, (path) => {
+						preset.tokenSrc = path;
+						this.render({ force: true });
+					});
+				} else if (acao === "picker-avatar") {
+					abrirFilePicker(preset.avatarSrc, (path) => {
+						preset.avatarSrc = path;
+						this.render({ force: true });
+					});
+				} else if (acao === "abrir-t2") {
+					const res = await editarComTokenizer2(this.actor, preset);
+					if (res) {
+						Object.assign(preset, res);
+						this.render({ force: true });
+					}
+				} else if (acao === "abrir-t1") {
+					const res = await editarComTokenizer1(this.actor, preset);
+					if (res) {
+						Object.assign(preset, res);
+						this.render({ force: true });
+					}
+				} else if (acao === "limpar-t2") {
+					preset.ring = null;
+					preset.tokenizer2Stack = null;
+					preset.tokenizer2AvatarStack = null;
+					this.render({ force: true });
+				} else if (acao === "add-trigger") {
+					preset.triggers ??= [];
+					preset.triggers.push(criarTriggerVazio({ tipo: "efeito", alvo: "", negar: false }));
+					this.render({ force: true });
+				} else if (acao === "remover-trigger") {
+					const row = btn.closest("[data-trigger-id]");
+					preset.triggers = (preset.triggers ?? []).filter((t) => t.id !== row?.dataset.triggerId);
+					this.render({ force: true });
+				}
+			});
+		}
+
+		async close(options) {
+			janelasAbertas.delete(this.actor.id);
+			return super.close(options);
+		}
+	};
+}
+
+let ClasseGerenciador = null;
+
+/** Abre (ou foca) a janela de configuração de presets e triggers para o ator. */
+export function abrirGerenciador(actor, { tokenDoc = null } = {}) {
+	const alvo = resolverAtorAlvo(actor);
+	if (!alvo) return null;
+	if (!podeConfigurar(alvo)) {
+		ui.notifications?.warn("Você não tem permissão para configurar os tokens deste personagem.");
+		return null;
+	}
+	if (!ClasseGerenciador) ClasseGerenciador = criarClasseGerenciador();
+	if (!ClasseGerenciador) {
+		ui.notifications?.error("ApplicationV2 indisponível nesta versão do Foundry.");
+		return null;
+	}
+
+	const existente = janelasAbertas.get(alvo.id);
+	if (existente) {
+		existente.bringToFront?.();
+		return existente;
+	}
+	const app = new ClasseGerenciador(alvo, { tokenDoc });
+	janelasAbertas.set(alvo.id, app);
+	app.render({ force: true });
+	return app;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Hooks de Cabeçalho da Ficha (AppV1 + AppV2) e Token HUD                   */
+/* -------------------------------------------------------------------------- */
+
+/** Registra o botão no cabeçalho das fichas (AppV1 e AppV2) e no Token HUD. */
+export function registrarUI() {
+	// Foundry v12/v13 AppV1 (Ficha padrão T20 + Ficha Hayd)
+	Hooks.on("getActorSheetHeaderButtons", (app, buttons) => {
+		if (!cfg("mostrarNoCabecalho", true)) return;
+		const actor = app.actor ?? app.document;
+		if (!actor || !podeTrocar(actor)) return;
+		if (buttons.some((b) => b.class === "tdt20-header-btn")) return;
+
+		buttons.unshift({
+			label: game.i18n.localize("TDT20.Titulo"),
+			class: "tdt20-header-btn",
+			icon: "fa-solid fa-masks-theater",
+			onclick: (ev) => {
+				ev?.preventDefault?.();
+				const anchor = ev?.currentTarget ?? app.element?.[0]?.querySelector?.(".tdt20-header-btn");
+				const tokenDoc = app.token ?? null;
+				if (ev?.shiftKey && podeConfigurar(actor)) {
+					abrirGerenciador(actor, { tokenDoc });
+				} else {
+					abrirMenuRapido(actor, anchor, { tokenDoc });
+				}
+			}
+		});
+	});
+
+	// Foundry v13/v14 AppV2 (fichas modernas)
+	Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
+		if (!cfg("mostrarNoCabecalho", true)) return;
+		const actor = app?.document;
+		if (!actor || actor.documentName !== "Actor" || !podeTrocar(actor)) return;
+		if (controls.some((c) => c.action === "tdt20Tokens")) return;
+
+		app.options.actions ??= {};
+		app.options.actions.tdt20Tokens = (ev, target) => {
+			const tokenDoc = app.token ?? null;
+			if (ev?.shiftKey && podeConfigurar(actor)) {
+				abrirGerenciador(actor, { tokenDoc });
+			} else {
+				abrirMenuRapido(actor, target ?? ev?.currentTarget, { tokenDoc });
+			}
+		};
+
+		controls.unshift({
+			label: game.i18n.localize("TDT20.Titulo"),
+			icon: "fa-solid fa-masks-theater",
+			action: "tdt20Tokens"
+		});
+	});
+
+	// Atalho opcional no Token HUD (botão direito no token na cena)
+	Hooks.on("renderTokenHUD", (hud, html) => {
+		if (!cfg("mostrarNoTokenHud", true)) return;
+		const tokenDoc = hud?.object?.document;
+		const actor = resolverAtorAlvo(tokenDoc?.actor);
+		if (!actor || !podeTrocar(actor)) return;
+
+		const config = lerConfig(actor);
+		if (!config.presets.length && !podeConfigurar(actor)) return;
+
+		const raiz = html instanceof HTMLElement ? html : html?.[0];
+		const col = raiz?.querySelector(".col.left");
+		if (!col || col.querySelector(".tdt20-hud-btn")) return;
+
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = `control-icon tdt20-hud-btn ${config.activeTriggerId ? "active" : ""}`;
+		btn.dataset.tooltip = config.presets.length
+			? `Tokens Dinâmicos (${config.presets.length})`
+			: "Configurar Tokens Dinâmicos";
+		btn.innerHTML = `<i class="fa-solid fa-masks-theater"></i>`;
+		btn.addEventListener("click", (ev) => {
+			ev.preventDefault();
+			ev.stopPropagation();
+			if (ev.shiftKey && podeConfigurar(actor)) {
+				abrirGerenciador(actor, { tokenDoc });
+			} else {
+				abrirMenuRapido(actor, btn, { tokenDoc });
+			}
+		});
+		col.appendChild(btn);
+	});
+}

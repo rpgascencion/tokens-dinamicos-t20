@@ -1,0 +1,46 @@
+{
+  "id": "tokens-dinamicos-t20",
+  "title": "Tokens Dinâmicos (T20)",
+  "description": "Adiciona um botão rápido no cabeçalho da ficha (e no Token HUD) para alternar entre tokens predefinidos do personagem — com opção de mudar também retrato, escala e anel dinâmico — além de triggers automáticos por Efeito Ativo e Item Equipado (com prioridade e combinação E/OU) e integração direta com Tokenizer e Tokenizer 2.",
+  "version": "1.0.0",
+  "authors": [
+    {
+      "name": "ASCUNCAO"
+    }
+  ],
+  "compatibility": {
+    "minimum": "12",
+    "verified": "13",
+    "maximum": "14"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "tormenta20",
+        "type": "system",
+        "compatibility": {}
+      }
+    ]
+  },
+  "esmodules": [
+    "scripts/main.mjs"
+  ],
+  "styles": [
+    "styles/tokens-dinamicos.css"
+  ],
+  "languages": [
+    {
+      "lang": "pt-BR",
+      "name": "Português (Brasil)",
+      "path": "lang/pt-BR.json"
+    },
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    }
+  ],
+  "url": "https://github.com/rpgascencion/tokens-dinamicos-t20",
+  "manifest": "https://raw.githubusercontent.com/rpgascencion/tokens-dinamicos-t20/main/module.json",
+  "download": "https://github.com/rpgascencion/tokens-dinamicos-t20/raw/main/tokens-dinamicos-t20.zip"
+}
