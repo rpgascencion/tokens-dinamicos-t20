@@ -80,6 +80,16 @@ Hooks.once("ready", () => {
 		if (actor?.documentName === "Actor") agendarReavaliacao(actor, userId);
 	});
 
+	// Triggers de Vida (PV atual ou máximo alterado — funciona para PJs e Bosses vinculados ou não-vinculados)
+	Hooks.on("updateActor", (actor, changes, _options, userId) => {
+		const mudouPv = changes?.system?.attributes?.pv !== undefined
+			|| changes?.system?.resources?.pv !== undefined
+			|| changes?.system?.pv !== undefined;
+		if (mudouPv) {
+			agendarReavaliacao(actor, userId);
+		}
+	});
+
 	// API pública para macros e integração com outros módulos
 	const api = {
 		abrirGerenciador,
