@@ -435,8 +435,11 @@ function criarClasseGerenciador() {
 		}
 
 		_replaceHTML(result, content) {
+			const scrollTop = content.querySelector(".tdt20-lista")?.scrollTop ?? 0;
 			content.replaceChildren(result);
-			this._ligarEventos(content);
+			const novaLista = result.querySelector(".tdt20-lista");
+			if (novaLista) novaLista.scrollTop = scrollTop;
+			this._ligarEventos(result);
 		}
 
 		_encontrarPreset(el) {

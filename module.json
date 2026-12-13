@@ -2,7 +2,7 @@
   "id": "tokens-dinamicos-t20",
   "title": "Tokens Dinâmicos (T20)",
   "description": "Adiciona um botão rápido no cabeçalho da ficha (e no Token HUD) para alternar entre tokens predefinidos do personagem — com opção de mudar também retrato, escala e anel dinâmico — além de triggers automáticos por Efeito Ativo e Item Equipado (com prioridade e combinação E/OU) e integração direta com Tokenizer e Tokenizer 2.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "authors": [
     {
       "name": "ASCUNCAO"
