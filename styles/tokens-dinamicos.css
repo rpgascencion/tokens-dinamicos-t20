@@ -1,0 +1,572 @@
+/* ==========================================================================
+   Tokens Dinâmicos (T20) — Popover rápido + Gerenciador de Presets e Triggers
+   Compatível com temas do Foundry (v13/v14) e t20-hayd-ui (--t20a-* / --t20dm-*)
+   ========================================================================== */
+
+:root {
+	--tdt-bg: var(--t20a-bg-elevated, var(--t20dm-bg-surface, #1d1a1f));
+	--tdt-surface: var(--t20a-bg-surface, var(--t20dm-bg-card, #262229));
+	--tdt-border: var(--t20a-border-subtle, var(--t20dm-border, rgba(255, 255, 255, 0.14)));
+	--tdt-text: var(--t20a-text-primary, var(--t20dm-text-primary, #f0ece4));
+	--tdt-muted: var(--t20a-text-secondary, var(--t20dm-text-muted, #b5adb9));
+	--tdt-accent: var(--t20a-cor-destaque, #b02b2e);
+	--tdt-purple: #9b59ff;
+	--tdt-gold: #e6b84c;
+	--tdt-ok: #3cc47c;
+	--tdt-danger: #d94b4b;
+}
+
+/* Botão no cabeçalho da ficha */
+.window-header .tdt20-header-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+/* ==================== Popover de Troca Rápida ==================== */
+.tdt20-popover {
+	position: fixed;
+	z-index: 10000;
+	width: 310px;
+	max-width: calc(100vw - 24px);
+	background: var(--tdt-bg);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	border-radius: 10px;
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+	overflow: hidden;
+	font-family: var(--font-primary, "Signika", sans-serif);
+	font-size: 12px;
+}
+
+.tdt20-pop-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 8px 10px;
+	background: rgba(0, 0, 0, 0.28);
+	border-bottom: 1px solid var(--tdt-border);
+	font-weight: 700;
+	font-size: 12.5px;
+}
+
+.tdt20-pop-header i {
+	color: var(--tdt-accent);
+	margin-right: 4px;
+}
+
+.tdt20-pop-close {
+	background: transparent;
+	border: none;
+	color: var(--tdt-muted);
+	font-size: 16px;
+	line-height: 1;
+	cursor: pointer;
+	padding: 0 4px;
+	width: auto;
+	height: auto;
+}
+.tdt20-pop-close:hover {
+	color: var(--tdt-text);
+	box-shadow: none;
+}
+
+.tdt20-pop-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+	padding: 10px;
+	max-height: 310px;
+	overflow-y: auto;
+}
+
+.tdt20-card {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 5px;
+	padding: 7px 5px;
+	background: var(--tdt-surface);
+	color: var(--tdt-text);
+	border: 1.5px solid transparent;
+	border-radius: 8px;
+	cursor: pointer;
+	transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+	height: auto;
+	line-height: 1.2;
+}
+
+.tdt20-card:hover {
+	border-color: var(--tdt-accent);
+	transform: translateY(-1px);
+	box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+
+.tdt20-card.ativo {
+	border-color: var(--tdt-ok);
+	background: rgba(60, 196, 124, 0.14);
+}
+
+.tdt20-card.por-trigger {
+	border-color: var(--tdt-purple);
+	background: rgba(155, 89, 255, 0.16);
+}
+
+.tdt20-thumb-wrap {
+	position: relative;
+	width: 56px;
+	height: 56px;
+}
+
+.tdt20-thumb-wrap img {
+	width: 56px;
+	height: 56px;
+	object-fit: contain;
+	border: none;
+	border-radius: 50%;
+	background: rgba(0, 0, 0, 0.35);
+}
+
+.tdt20-badges {
+	position: absolute;
+	top: -3px;
+	right: -3px;
+	display: flex;
+	gap: 2px;
+}
+
+.tdt20-badge {
+	width: 17px;
+	height: 17px;
+	border-radius: 50%;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 9px;
+	background: #232026;
+	border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.tdt20-badge.trigger { background: var(--tdt-purple); color: #fff; }
+.tdt20-badge.has-trigger { color: var(--tdt-purple); }
+.tdt20-badge.padrao { color: var(--tdt-gold); }
+
+.tdt20-card-nome {
+	font-size: 11px;
+	font-weight: 600;
+	text-align: center;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	word-break: break-word;
+}
+
+.tdt20-pop-footer {
+	display: flex;
+	justify-content: space-between;
+	gap: 6px;
+	padding: 8px 10px;
+	border-top: 1px solid var(--tdt-border);
+	background: rgba(0, 0, 0, 0.22);
+}
+
+.tdt20-pop-btn {
+	flex: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	padding: 5px 8px;
+	font-size: 11.5px;
+	font-weight: 600;
+	border-radius: 6px;
+	background: var(--tdt-surface);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	cursor: pointer;
+	height: auto;
+	line-height: 1.25;
+}
+.tdt20-pop-btn:hover {
+	border-color: var(--tdt-accent);
+}
+.tdt20-pop-btn.primario {
+	background: var(--tdt-accent);
+	border-color: var(--tdt-accent);
+	color: #fff;
+}
+
+/* ==================== Janela Gerenciador (ApplicationV2) ==================== */
+.tdt20-app .window-content {
+	padding: 0;
+	background: var(--tdt-bg);
+	color: var(--tdt-text);
+	overflow: hidden;
+}
+
+.tdt20-manager {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	font-size: 12.5px;
+}
+
+.tdt20-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--tdt-border);
+	background: rgba(0, 0, 0, 0.2);
+}
+
+.tdt20-toolbar-acoes,
+.tdt20-toolbar-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.tdt20-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 11px;
+	background: rgba(255, 255, 255, 0.08);
+	color: var(--tdt-muted);
+	border: 1px solid var(--tdt-border);
+}
+.tdt20-chip.ok {
+	background: rgba(60, 196, 124, 0.14);
+	color: #89e5b0;
+	border-color: rgba(60, 196, 124, 0.35);
+}
+.tdt20-chip-x {
+	background: transparent;
+	border: none;
+	color: inherit;
+	cursor: pointer;
+	padding: 0 2px;
+	font-size: 13px;
+	line-height: 1;
+	width: auto;
+	height: auto;
+}
+
+.tdt20-lista {
+	flex: 1;
+	overflow-y: auto;
+	padding: 10px 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.tdt20-vazio {
+	text-align: center;
+	padding: 36px 20px;
+	color: var(--tdt-muted);
+}
+.tdt20-vazio i {
+	font-size: 32px;
+	opacity: 0.45;
+	margin-bottom: 8px;
+}
+.tdt20-hint {
+	font-size: 11.5px;
+	opacity: 0.85;
+	max-width: 440px;
+	margin: 6px auto 0;
+}
+
+.tdt20-preset-card {
+	background: var(--tdt-surface);
+	border: 1px solid var(--tdt-border);
+	border-radius: 9px;
+	padding: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.tdt20-preset-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.tdt20-preset-thumb {
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+	object-fit: contain;
+	background: rgba(0, 0, 0, 0.4);
+	border: 1px solid var(--tdt-border);
+	flex-shrink: 0;
+}
+
+.tdt20-nome-input {
+	flex: 1;
+	min-width: 120px;
+	font-weight: 700;
+	background: rgba(0, 0, 0, 0.25);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	border-radius: 5px;
+	padding: 4px 8px;
+}
+
+.tdt20-prio-box {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 11px;
+	color: var(--tdt-muted);
+	white-space: nowrap;
+}
+.tdt20-prio-box input {
+	width: 46px;
+	text-align: center;
+	background: rgba(0, 0, 0, 0.25);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	border-radius: 5px;
+	padding: 3px 4px;
+}
+
+.tdt20-head-btns {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+}
+
+.tdt20-icon-btn {
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 5px;
+	background: rgba(255, 255, 255, 0.06);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	cursor: pointer;
+	font-size: 11px;
+}
+.tdt20-icon-btn:hover:not(:disabled) {
+	border-color: var(--tdt-accent);
+	background: rgba(255, 255, 255, 0.12);
+}
+.tdt20-icon-btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+.tdt20-icon-btn.star-on {
+	color: var(--tdt-gold);
+	border-color: rgba(230, 184, 76, 0.55);
+	background: rgba(230, 184, 76, 0.14);
+}
+.tdt20-icon-btn.danger:hover:not(:disabled) {
+	color: #fff;
+	background: var(--tdt-danger);
+	border-color: var(--tdt-danger);
+}
+
+.tdt20-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.tdt20-lbl {
+	width: 52px;
+	font-size: 11.5px;
+	color: var(--tdt-muted);
+	flex-shrink: 0;
+}
+.tdt20-sublbl {
+	font-size: 11px;
+	color: var(--tdt-muted);
+	white-space: nowrap;
+}
+.tdt20-row input[type="text"],
+.tdt20-row input[type="number"] {
+	flex: 1;
+	min-width: 0;
+	background: rgba(0, 0, 0, 0.25);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	border-radius: 5px;
+	padding: 4px 7px;
+	font-size: 12px;
+}
+.tdt20-escala-row input[type="number"] {
+	max-width: 72px;
+	text-align: center;
+}
+
+.tdt20-extras-toggles {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+	padding-left: 58px;
+}
+.tdt20-check {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11.5px;
+	cursor: pointer;
+}
+
+.tdt20-btn,
+.tdt20-btn-mini {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	border-radius: 6px;
+	background: rgba(255, 255, 255, 0.08);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	cursor: pointer;
+	font-weight: 600;
+	white-space: nowrap;
+	width: auto;
+	height: auto;
+}
+.tdt20-btn {
+	padding: 6px 11px;
+	font-size: 12px;
+}
+.tdt20-btn-mini {
+	padding: 4px 8px;
+	font-size: 11px;
+}
+.tdt20-btn:hover,
+.tdt20-btn-mini:hover {
+	border-color: var(--tdt-accent);
+	background: rgba(255, 255, 255, 0.14);
+}
+.tdt20-btn.primario {
+	background: var(--tdt-accent);
+	border-color: var(--tdt-accent);
+	color: #fff;
+}
+.tdt20-btn.primario:hover {
+	filter: brightness(1.1);
+}
+
+/* Triggers */
+.tdt20-triggers-box {
+	border-top: 1px dashed var(--tdt-border);
+	padding-top: 7px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.tdt20-triggers-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 11.5px;
+	font-weight: 700;
+	color: var(--tdt-muted);
+}
+.tdt20-triggers-head i {
+	color: var(--tdt-purple);
+}
+.tdt20-triggers-ctrl {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.tdt20-triggers-ctrl select,
+.tdt20-trigger-row select {
+	background: rgba(0, 0, 0, 0.3);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	border-radius: 5px;
+	padding: 3px 6px;
+	font-size: 11.5px;
+}
+
+.tdt20-triggers-list {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+.tdt20-triggers-vazio {
+	font-size: 11px;
+	color: var(--tdt-muted);
+	font-style: italic;
+	opacity: 0.8;
+}
+
+.tdt20-trigger-row {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+}
+.tdt20-trigger-row input[type="text"] {
+	flex: 1;
+	min-width: 120px;
+	background: rgba(0, 0, 0, 0.25);
+	color: var(--tdt-text);
+	border: 1px solid var(--tdt-border);
+	border-radius: 5px;
+	padding: 4px 7px;
+	font-size: 12px;
+}
+
+.tdt20-status-dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	flex-shrink: 0;
+}
+.tdt20-status-dot.on {
+	background: var(--tdt-ok);
+	box-shadow: 0 0 6px var(--tdt-ok);
+}
+.tdt20-status-dot.off {
+	background: rgba(255, 255, 255, 0.22);
+}
+
+.tdt20-preview-bar {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 7px 12px;
+	font-size: 11.5px;
+	background: rgba(155, 89, 255, 0.12);
+	border-top: 1px solid rgba(155, 89, 255, 0.3);
+	color: var(--tdt-text);
+}
+.tdt20-preview-bar i {
+	color: var(--tdt-purple);
+}
+
+.tdt20-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 10px 12px;
+	border-top: 1px solid var(--tdt-border);
+	background: rgba(0, 0, 0, 0.25);
+}
+.tdt20-footer-dir {
+	display: flex;
+	gap: 6px;
+}
