@@ -212,3 +212,55 @@ test("helpers de Tokenizer 2/1 extraem ring, escala e limpam cache-bust", () => 
 	assert.equal(ring.enabled, true);
 	assert.equal(ring.colors.ring, "#ff0000");
 });
+
+test("triggers de Vida (PV) em % e PV fixos alternam fases de boss e revertem ao curar", () => {
+	const bossComPv = (value, max = 200) => ({
+		id: "boss1",
+		name: "Dragão Ancião",
+		system: { attributes: { pv: { value, max } } },
+		effects: [],
+		appliedEffects: [],
+		statuses: new Set(),
+		items: []
+	});
+
+	const pFase3 = criarPresetVazio({
+		id: "f3", nome: "Fase Final (≤ 50 PV)", tokenSrc: "f3.webp", prioridade: 30,
+		triggers: [criarTriggerVazio({ tipo: "vida", operador: "lte", valor: 50, unidade: "abs" })]
+	});
+	const pFase2 = criarPresetVazio({
+		id: "f2", nome: "Fase 2 (≤ 50%)", tokenSrc: "f2.webp", prioridade: 20,
+		triggers: [criarTriggerVazio({ tipo: "vida", operador: "lte", valor: 50, unidade: "pct" })]
+	});
+	const pNormal = criarPresetVazio({ id: "f1", nome: "Normal", tokenSrc: "f1.webp", padrao: true });
+
+	const config = {
+		version: 1,
+		basePresetId: "f1",
+		activePresetId: "f1",
+		activeTriggerId: null,
+		presets: [pFase3, pFase2, pNormal]
+	};
+
+	// 180/200 (90%) -> nenhum trigger
+	assert.equal(avaliarTriggers(config, coletarEstadoAtor(bossComPv(180, 200))), null);
+
+	// 100/200 (exatamente 50%) -> Fase 2!
+	let res = avaliarTriggers(config, coletarEstadoAtor(bossComPv(100, 200)));
+	assert.equal(res.acao, "trigger");
+	assert.equal(res.preset.id, "f2");
+	config.activePresetId = "f2";
+	config.activeTriggerId = "f2";
+
+	// 50/200 (50 PV fixos, 25%) -> Fase Final (prioridade 30 vence Fase 2)!
+	res = avaliarTriggers(config, coletarEstadoAtor(bossComPv(50, 200)));
+	assert.equal(res.acao, "trigger");
+	assert.equal(res.preset.id, "f3");
+	config.activePresetId = "f3";
+	config.activeTriggerId = "f3";
+
+	// Boss curado de volta para 140/200 (70%) -> reverte automaticamente para Fase 1 (base)!
+	res = avaliarTriggers(config, coletarEstadoAtor(bossComPv(140, 200)));
+	assert.equal(res.acao, "reverter-base");
+	assert.equal(res.preset.id, "f1");
+});

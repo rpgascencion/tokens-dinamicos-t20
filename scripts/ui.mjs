@@ -6,11 +6,11 @@
  *  - Janela de configuração de Presets, Triggers (Efeito Ativo e Item Equipado) e integração Tokenizer 1/2
  */
 import {
-	MOD, cfg, podeConfigurar, podeTrocar, lerConfig, salvarConfig,
+	MOD, cfg, normalizar, podeConfigurar, podeTrocar, lerConfig, salvarConfig,
 	criarPresetVazio, criarTriggerVazio
 } from "./config.mjs";
 import {
-	coletarEstadoAtor, condicaoSatisfeita, avaliarTriggers,
+	itemEstaEquipado, triggerEhValido, coletarEstadoAtor, condicaoSatisfeita, avaliarTriggers,
 	capturarSnapshotAtor, aplicarPresetNoAtor, restaurarOriginalNoAtor,
 	reavaliarTriggersAtor, resolverAtorAlvo
 } from "./triggers.mjs";
@@ -34,6 +34,272 @@ export function fecharMenuRapido() {
 	popoverAtual.cleanup?.();
 	popoverAtual.el?.remove();
 	popoverAtual = null;
+}
+
+const OPERADORES_VIDA = { lte: "≤", lt: "<", gte: "≥", gt: ">", eq: "=" };
+
+function formatarResumoTrigger(t) {
+	if (t.tipo === "vida") {
+		const op = OPERADORES_VIDA[t.operador] ?? "≤";
+		const un = t.unidade === "abs" ? " PV" : "%";
+		return `Vida ${op} ${t.valor}${un}`;
+	}
+	return `${t.negar ? "NÃO " : ""}${t.tipo === "item" ? "Item" : "Efeito"}: ${t.alvo}`;
+}
+
+let seletorAtual = null;
+function fecharSeletorTrigger() {
+	if (!seletorAtual) return;
+	seletorAtual.cleanup?.();
+	seletorAtual.el?.remove();
+	seletorAtual = null;
+}
+
+/** Coleta opções agrupadas com ícones e status real para o seletor visual de triggers. */
+function coletarGruposSeletor(actor, tipo, estado) {
+	const grupos = [];
+	if (tipo === "item") {
+		const principais = [];
+		const outros = [];
+		const vistos = new Set();
+		for (const item of actor?.items ?? []) {
+			if (!item?.name) continue;
+			const k = normalizar(item.name);
+			if (!k || vistos.has(k)) continue;
+			vistos.add(k);
+			const equipado = itemEstaEquipado(item);
+			const entry = {
+				valor: item.name,
+				titulo: item.name,
+				sub: item.type === "arma" ? "Arma" : item.type === "equipamento" ? "Equipamento" : item.type,
+				img: item.img || "icons/svg/item-bag.svg",
+				ativo: equipado,
+				badge: equipado ? "Equipado" : ""
+			};
+			if (["arma", "equipamento"].includes(item.type)) principais.push(entry);
+			else if (["tesouro", "consumivel"].includes(item.type)) outros.push(entry);
+		}
+		principais.sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.titulo.localeCompare(b.titulo, "pt-BR"));
+		outros.sort((a, b) => a.titulo.localeCompare(b.titulo, "pt-BR"));
+		if (principais.length) grupos.push({ titulo: "Armas e Equipamentos", itens: principais });
+		if (outros.length) grupos.push({ titulo: "Outros Itens", itens: outros });
+		return grupos;
+	}
+
+	// Tipo "efeito": 1) Efeitos no ator, 2) Efeitos de poderes/magias/itens, 3) Condições do T20
+	const efeitosAtor = [];
+	const efeitosItens = [];
+	const poderesSemEfeito = [];
+	const condicoes = [];
+	const vistosAtor = new Set();
+	const vistosItens = new Set();
+
+	for (const ef of actor?.effects ?? []) {
+		const nome = ef?.name ?? ef?.label;
+		if (!nome) continue;
+		const k = normalizar(nome);
+		if (!k || vistosAtor.has(k)) continue;
+		vistosAtor.add(k);
+		const ativo = !ef.disabled && !ef.isSuppressed;
+		efeitosAtor.push({
+			valor: nome,
+			titulo: nome,
+			sub: ativo ? "Ativo no ator" : "Desativado no ator",
+			img: ef.img || ef.icon || "icons/svg/aura.svg",
+			ativo,
+			badge: ativo ? "Ativo" : "Off"
+		});
+	}
+
+	for (const item of actor?.items ?? []) {
+		if (!item?.name) continue;
+		let achouEf = false;
+		for (const ef of item.effects ?? []) {
+			const nome = ef?.name ?? ef?.label;
+			if (!nome) continue;
+			achouEf = true;
+			const k = normalizar(nome);
+			if (!k || vistosAtor.has(k) || vistosItens.has(k)) continue;
+			vistosItens.add(k);
+			const ativo = estado.efeitosAtivos.has(k);
+			efeitosItens.push({
+				valor: nome,
+				titulo: nome,
+				sub: `de ${item.name}`,
+				img: ef.img || ef.icon || item.img || "icons/svg/aura.svg",
+				ativo,
+				badge: ativo ? "Ativo" : ""
+			});
+		}
+		if (!achouEf && ["poder", "magia"].includes(item.type)) {
+			const k = normalizar(item.name);
+			if (k && !vistosAtor.has(k) && !vistosItens.has(k)) {
+				vistosItens.add(k);
+				const ativo = estado.efeitosAtivos.has(k);
+				poderesSemEfeito.push({
+					valor: item.name,
+					titulo: item.name,
+					sub: item.type === "magia" ? "Magia do ator" : "Poder/Habilidade",
+					img: item.img || "icons/svg/aura.svg",
+					ativo,
+					badge: ativo ? "Ativo" : ""
+				});
+			}
+		}
+	}
+
+	const vistosCond = new Set();
+	for (const st of CONFIG?.statusEffects ?? []) {
+		if (!st?.id) continue;
+		const loc = st.name ? (game.i18n?.localize?.(st.name) || st.name) : st.id;
+		const k = normalizar(loc);
+		if (!k || vistosCond.has(k)) continue;
+		vistosCond.add(k);
+		const ativo = estado.efeitosAtivos.has(k) || estado.efeitosAtivos.has(normalizar(st.id));
+		condicoes.push({
+			valor: loc,
+			titulo: loc,
+			sub: st.id !== loc ? `ID: ${st.id}` : "Condição",
+			img: st.img || st.icon || "icons/svg/aura.svg",
+			ativo,
+			badge: ativo ? "Ativo" : ""
+		});
+	}
+
+	efeitosAtor.sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.titulo.localeCompare(b.titulo, "pt-BR"));
+	efeitosItens.sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.titulo.localeCompare(b.titulo, "pt-BR"));
+	poderesSemEfeito.sort((a, b) => a.titulo.localeCompare(b.titulo, "pt-BR"));
+	condicoes.sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.titulo.localeCompare(b.titulo, "pt-BR"));
+
+	if (efeitosAtor.length) grupos.push({ titulo: "Efeitos no Ator", itens: efeitosAtor });
+	if (efeitosItens.length) grupos.push({ titulo: "Efeitos de Poderes / Magias / Itens", itens: efeitosItens });
+	if (poderesSemEfeito.length) grupos.push({ titulo: "Poderes e Magias da Ficha", itens: poderesSemEfeito });
+	if (condicoes.length) grupos.push({ titulo: "Condições do Sistema (T20)", itens: condicoes });
+	return grupos;
+}
+
+/** Abre o seletor visual pesquisável de Efeitos / Condições / Itens ancorado na linha do trigger. */
+function abrirSeletorTrigger(actor, tipo, valorAtual, anchorEl, aoEscolher) {
+	if (seletorAtual && seletorAtual.anchorEl === anchorEl) {
+		fecharSeletorTrigger();
+		return;
+	}
+	fecharSeletorTrigger();
+
+	const estado = coletarEstadoAtor(actor);
+	const grupos = coletarGruposSeletor(actor, tipo, estado);
+
+	const pop = document.createElement("div");
+	pop.className = "tdt20-picker-pop";
+	pop.setAttribute("role", "dialog");
+
+	pop.innerHTML = `
+		<div class="tdt20-picker-search">
+			<i class="fa-solid fa-magnifying-glass"></i>
+			<input type="search" placeholder="${tipo === "item" ? "Buscar item equipado..." : "Buscar efeito, poder ou condição..."}" value="${esc(valorAtual || "")}" />
+		</div>
+		<div class="tdt20-picker-body"></div>`;
+
+	const inp = pop.querySelector("input");
+	const body = pop.querySelector(".tdt20-picker-body");
+
+	const renderLista = (termo = "") => {
+		const q = normalizar(termo);
+		let html = "";
+		let total = 0;
+		let matchExato = false;
+
+		for (const g of grupos) {
+			const filtrados = q
+				? g.itens.filter((it) => normalizar(it.titulo).includes(q) || normalizar(it.sub).includes(q))
+				: g.itens;
+			if (!filtrados.length) continue;
+			total += filtrados.length;
+			html += `<div class="tdt20-picker-group">${esc(g.titulo)}</div>`;
+			for (const it of filtrados) {
+				if (q && normalizar(it.valor) === q) matchExato = true;
+				const sel = normalizar(it.valor) === normalizar(valorAtual);
+				html += `
+					<button type="button" class="tdt20-picker-item ${sel ? "sel" : ""}" data-pick-val="${esc(it.valor)}">
+						<img src="${esc(it.img)}" alt="" />
+						<div class="tdt20-picker-txt">
+							<span class="tdt20-picker-nome">${esc(it.titulo)}</span>
+							${it.sub ? `<span class="tdt20-picker-sub">${esc(it.sub)}</span>` : ""}
+						</div>
+						${it.badge ? `<span class="tdt20-picker-pill ${it.ativo ? "on" : "off"}">${esc(it.badge)}</span>` : ""}
+					</button>`;
+			}
+		}
+
+		if (termo.trim() && !matchExato) {
+			html += `
+				<button type="button" class="tdt20-picker-item custom" data-pick-val="${esc(termo.trim())}">
+					<i class="fa-solid fa-plus tdt20-picker-custom-ico"></i>
+					<div class="tdt20-picker-txt">
+						<span class="tdt20-picker-nome">Usar nome personalizado: "${esc(termo.trim())}"</span>
+						<span class="tdt20-picker-sub">Funciona mesmo se o efeito/item ainda não estiver na ficha</span>
+					</div>
+				</button>`;
+		} else if (!total) {
+			html = `<div class="tdt20-picker-vazio">Nenhum item encontrado. Digite o nome acima para usar um valor personalizado.</div>`;
+		}
+
+		body.innerHTML = html;
+	};
+
+	renderLista("");
+	document.body.appendChild(pop);
+
+	const rect = anchorEl?.getBoundingClientRect?.() ?? { left: 200, bottom: 200, top: 180 };
+	const popRect = pop.getBoundingClientRect();
+	let left = Math.min(rect.left, window.innerWidth - popRect.width - 12);
+	left = Math.max(12, left);
+	let top = rect.bottom + 4;
+	if (top + popRect.height > window.innerHeight - 12) {
+		top = Math.max(12, rect.top - popRect.height - 4);
+	}
+	pop.style.left = `${Math.round(left)}px`;
+	pop.style.top = `${Math.round(top)}px`;
+
+	inp.addEventListener("input", () => renderLista(inp.value));
+	inp.addEventListener("keydown", (ev) => {
+		if (ev.key === "Enter") {
+			ev.preventDefault();
+			const primeiro = body.querySelector("[data-pick-val]");
+			const val = primeiro?.dataset.pickVal ?? inp.value.trim();
+			if (val) {
+				fecharSeletorTrigger();
+				aoEscolher?.(val);
+			}
+		} else if (ev.key === "Escape") {
+			ev.preventDefault();
+			fecharSeletorTrigger();
+		}
+	});
+
+	body.addEventListener("click", (ev) => {
+		const itemBtn = ev.target.closest("[data-pick-val]");
+		if (!itemBtn) return;
+		const val = itemBtn.dataset.pickVal;
+		fecharSeletorTrigger();
+		aoEscolher?.(val);
+	});
+
+	const onOutside = (ev) => {
+		if (pop.contains(ev.target) || anchorEl?.contains?.(ev.target)) return;
+		fecharSeletorTrigger();
+	};
+	setTimeout(() => {
+		document.addEventListener("pointerdown", onOutside, true);
+		inp.focus();
+		inp.select();
+	}, 0);
+
+	seletorAtual = {
+		el: pop,
+		anchorEl,
+		cleanup: () => document.removeEventListener("pointerdown", onOutside, true)
+	};
 }
 
 /**
@@ -62,19 +328,18 @@ export function abrirMenuRapido(actor, anchorEl, { tokenDoc = null } = {}) {
 	pop.setAttribute("role", "dialog");
 	pop.setAttribute("aria-label", `Tokens de ${alvo.name}`);
 
-	const estado = coletarEstadoAtor(alvo);
 	const cardsHtml = config.presets.map((p) => {
 		const ativo = config.activePresetId === p.id;
 		const porTrigger = config.activeTriggerId === p.id;
-		const temTrigger = (p.triggers ?? []).some((t) => t.alvo?.trim());
+		const temTrigger = (p.triggers ?? []).some(triggerEhValido);
 		const badges = [];
 		if (porTrigger) badges.push(`<span class="tdt20-badge trigger" title="Ativo automaticamente por trigger"><i class="fa-solid fa-bolt"></i></span>`);
 		else if (temTrigger) badges.push(`<span class="tdt20-badge has-trigger" title="Possui trigger automático"><i class="fa-solid fa-bolt"></i></span>`);
 		if (p.padrao) badges.push(`<span class="tdt20-badge padrao" title="Preset padrão"><i class="fa-solid fa-star"></i></span>`);
 
 		const resumoTrigger = (p.triggers ?? [])
-			.filter((t) => t.alvo?.trim())
-			.map((t) => `${t.negar ? "NÃO " : ""}${t.tipo === "item" ? "Item" : "Efeito"}: ${t.alvo}`)
+			.filter(triggerEhValido)
+			.map(formatarResumoTrigger)
 			.join(p.modoTrigger === "any" ? " OU " : " E ");
 		const dica = [
 			p.nome,
@@ -212,55 +477,26 @@ function criarClasseGerenciador() {
 			return `Tokens Dinâmicos — ${this.actor.name}`;
 		}
 
-		/** Coleta sugestões reais de efeitos e itens do ator para os datalists. */
-		_sugestoes() {
-			const efeitos = new Set();
-			const itens = new Set();
-
-			for (const ef of this.actor.effects ?? []) {
-				if (ef?.name) efeitos.add(ef.name);
-			}
-			for (const item of this.actor.items ?? []) {
-				if (!item?.name) continue;
-				if (["arma", "equipamento", "tesouro", "consumivel"].includes(item.type)) {
-					itens.add(item.name);
-				}
-				for (const ef of item.effects ?? []) {
-					if (ef?.name) efeitos.add(ef.name);
-				}
-			}
-			for (const st of CONFIG?.statusEffects ?? []) {
-				if (st?.id) efeitos.add(st.id);
-				const loc = st?.name ? game.i18n?.localize?.(st.name) : "";
-				if (loc) efeitos.add(loc);
-			}
-
-			return {
-				efeitos: [...efeitos].sort((a, b) => a.localeCompare(b, "pt-BR")),
-				itens: [...itens].sort((a, b) => a.localeCompare(b, "pt-BR"))
-			};
-		}
-
 		async _renderHTML() {
 			const tk = detectarTokenizers();
 			const estado = coletarEstadoAtor(this.actor);
 			const simulacao = avaliarTriggers(this.draft, estado);
-			const { efeitos, itens } = this._sugestoes();
-			const dlEfeitosId = `tdt20-dl-ef-${this.actor.id}`;
-			const dlItensId = `tdt20-dl-it-${this.actor.id}`;
 
 			const statusTk = [];
 			if (tk.temT2) statusTk.push(`<span class="tdt20-chip ok"><i class="fa-solid fa-check"></i> Tokenizer 2</span>`);
 			if (tk.temT1) statusTk.push(`<span class="tdt20-chip ok"><i class="fa-solid fa-check"></i> Tokenizer</span>`);
 			if (!tk.disponivel) statusTk.push(`<span class="tdt20-chip"><i class="fa-solid fa-folder-open"></i> FilePicker nativo</span>`);
 
-			let textoPreview = "Nenhum trigger ativo agora — mantém o preset manual/padrão.";
+			const infoVida = estado.vida
+				? ` · PV atual: <b>${estado.vida.atual}/${estado.vida.max}</b> (${Math.round(estado.vida.pct)}%)`
+				: "";
+			let textoPreview = `Nenhum trigger ativo agora — mantém o preset manual/padrão.${infoVida}`;
 			if (simulacao?.acao === "trigger") {
-				textoPreview = `Trigger ativo agora: <strong>${esc(simulacao.preset.nome)}</strong>`;
+				textoPreview = `Trigger ativo agora: <strong>${esc(simulacao.preset.nome)}</strong>${infoVida}`;
 			}
 
 			const presetsHtml = this.draft.presets.length
-				? this.draft.presets.map((p, idx) => this._renderPresetCard(p, idx, estado, tk, dlEfeitosId, dlItensId)).join("")
+				? this.draft.presets.map((p, idx) => this._renderPresetCard(p, idx, estado, tk)).join("")
 				: `<div class="tdt20-vazio">
 						<i class="fa-solid fa-masks-theater"></i>
 						<p>Nenhum token predefinido ainda.</p>
@@ -270,9 +506,6 @@ function criarClasseGerenciador() {
 			const wrapper = document.createElement("div");
 			wrapper.className = "tdt20-manager";
 			wrapper.innerHTML = `
-				<datalist id="${dlEfeitosId}">${efeitos.map((e) => `<option value="${esc(e)}"></option>`).join("")}</datalist>
-				<datalist id="${dlItensId}">${itens.map((i) => `<option value="${esc(i)}"></option>`).join("")}</datalist>
-
 				<div class="tdt20-toolbar">
 					<div class="tdt20-toolbar-acoes">
 						<button type="button" class="tdt20-btn primario" data-acao="novo-preset">
@@ -307,7 +540,7 @@ function criarClasseGerenciador() {
 			return wrapper;
 		}
 
-		_renderPresetCard(p, idx, estado, tk, dlEfeitosId, dlItensId) {
+		_renderPresetCard(p, idx, estado, tk) {
 			const total = this.draft.presets.length;
 			const btnT2 = tk.temT2
 				? `<button type="button" class="tdt20-btn-mini" data-acao="abrir-t2" title="Editar/criar este preset no Tokenizer 2 (preserva camadas e anel dinâmico)"><i class="fa-solid fa-wand-magic-sparkles"></i> T2</button>`
@@ -324,22 +557,56 @@ function criarClasseGerenciador() {
 				: "";
 
 			const triggersHtml = (p.triggers ?? []).map((t) => {
-				const ativoAgora = t.alvo?.trim() ? condicaoSatisfeita(t, estado) : false;
-				const dlId = t.tipo === "item" ? dlItensId : dlEfeitosId;
+				const valido = triggerEhValido(t);
+				const ativoAgora = valido ? condicaoSatisfeita(t, estado) : false;
+
+				if (t.tipo === "vida") {
+					const pvTxt = estado.vida
+						? `PV atual: ${estado.vida.atual}/${estado.vida.max} (${Math.round(estado.vida.pct)}%)`
+						: "Ator sem PV";
+					const dicaDot = `${pvTxt} — ${ativoAgora ? "Condição satisfeita agora!" : "Condição NÃO satisfeita agora"}`;
+					return `
+						<div class="tdt20-trigger-row tdt20-trigger-vida" data-trigger-id="${esc(t.id)}">
+							<select data-tfield="tipo" title="Tipo de gatilho">
+								<option value="efeito">Efeito Ativo</option>
+								<option value="item">Item Equipado</option>
+								<option value="vida" selected>Vida (PV)</option>
+							</select>
+							<select data-tfield="operador" title="Comparação de vida">
+								<option value="lte" ${t.operador === "lte" ? "selected" : ""}>≤ menor ou igual</option>
+								<option value="lt" ${t.operador === "lt" ? "selected" : ""}>&lt; menor que</option>
+								<option value="gte" ${t.operador === "gte" ? "selected" : ""}>≥ maior ou igual</option>
+								<option value="gt" ${t.operador === "gt" ? "selected" : ""}>&gt; maior que</option>
+								<option value="eq" ${t.operador === "eq" ? "selected" : ""}>= igual a</option>
+							</select>
+							<input type="number" class="tdt20-vida-val" data-tfield="valor" value="${Number.isFinite(Number(t.valor)) ? t.valor : 50}" step="1" title="Valor limite de vida (ex: 50 para 50% ou 50 PV)" />
+							<select data-tfield="unidade" title="Unidade">
+								<option value="pct" ${t.unidade !== "abs" ? "selected" : ""}>% da vida</option>
+								<option value="abs" ${t.unidade === "abs" ? "selected" : ""}>PV fixos</option>
+							</select>
+							<span class="tdt20-status-dot ${ativoAgora ? "on" : "off"}" title="${esc(dicaDot)}"></span>
+							<button type="button" class="tdt20-icon-btn danger" data-acao="remover-trigger" title="Remover trigger"><i class="fa-solid fa-xmark"></i></button>
+						</div>`;
+				}
+
 				const placeholder = t.tipo === "item"
-					? "Nome do item (ex: Máscara, Espada...)"
-					: "Nome do efeito ou condição (ex: Fúria, Olhos de Energia...)";
+					? "Clique em Escolher ou digite o item..."
+					: "Clique em Escolher ou digite o efeito...";
 				return `
 					<div class="tdt20-trigger-row" data-trigger-id="${esc(t.id)}">
 						<select data-tfield="tipo" title="Tipo de gatilho">
 							<option value="efeito" ${t.tipo === "efeito" ? "selected" : ""}>Efeito Ativo</option>
 							<option value="item" ${t.tipo === "item" ? "selected" : ""}>Item Equipado</option>
+							<option value="vida">Vida (PV)</option>
 						</select>
 						<select data-tfield="negar" title="Condição">
 							<option value="0" ${!t.negar ? "selected" : ""}>${t.tipo === "item" ? "Equipado" : "Ativo"}</option>
 							<option value="1" ${t.negar ? "selected" : ""}>${t.tipo === "item" ? "Desequipado" : "Inativo"}</option>
 						</select>
-						<input type="text" data-tfield="alvo" list="${dlId}" value="${esc(t.alvo)}" placeholder="${esc(placeholder)}" />
+						<input type="text" data-tfield="alvo" value="${esc(t.alvo)}" placeholder="${esc(placeholder)}" />
+						<button type="button" class="tdt20-btn-mini" data-acao="escolher-trigger" title="Abrir lista visual pesquisável de ${t.tipo === "item" ? "itens" : "efeitos, poderes e condições"}">
+							<i class="fa-solid fa-magnifying-glass"></i> Escolher
+						</button>
 						<span class="tdt20-status-dot ${ativoAgora ? "on" : "off"}" title="${ativoAgora ? "Condição satisfeita agora no ator" : "Condição NÃO satisfeita agora"}"></span>
 						<button type="button" class="tdt20-icon-btn danger" data-acao="remover-trigger" title="Remover trigger"><i class="fa-solid fa-xmark"></i></button>
 					</div>`;
@@ -491,7 +758,12 @@ function criarClasseGerenciador() {
 					if (!trg) return;
 					const tf = target.dataset.tfield;
 					if (tf === "negar") trg.negar = target.value === "1";
-					else trg[tf] = target.value;
+					else if (tf === "valor") {
+						const n = Number(target.value);
+						trg.valor = Number.isFinite(n) ? n : 0;
+					} else {
+						trg[tf] = target.value;
+					}
 					this.render({ force: true });
 				}
 			});
@@ -511,11 +783,31 @@ function criarClasseGerenciador() {
 					const row = target.closest("[data-trigger-id]");
 					const trg = preset.triggers?.find((t) => t.id === row?.dataset.triggerId);
 					if (trg) trg.alvo = target.value;
+				} else if (target.dataset.tfield === "valor") {
+					const row = target.closest("[data-trigger-id]");
+					const trg = preset.triggers?.find((t) => t.id === row?.dataset.triggerId);
+					const n = Number(target.value);
+					if (trg && Number.isFinite(n)) trg.valor = n;
 				}
 			});
 
 			// Botões de ação
 			root.addEventListener("click", async (ev) => {
+				// Clicar num campo de alvo ainda vazio abre automaticamente o seletor visual pesquisável
+				const inpAlvo = ev.target.closest?.('input[data-tfield="alvo"]');
+				if (inpAlvo && !inpAlvo.value.trim()) {
+					const enc = this._encontrarPreset(inpAlvo);
+					const row = inpAlvo.closest("[data-trigger-id]");
+					const trg = enc?.preset?.triggers?.find((t) => t.id === row?.dataset.triggerId);
+					if (trg && trg.tipo !== "vida") {
+						abrirSeletorTrigger(this.actor, trg.tipo, trg.alvo, inpAlvo, (val) => {
+							trg.alvo = val;
+							this.render({ force: true });
+						});
+						return;
+					}
+				}
+
 				const btn = ev.target.closest("[data-acao]");
 				if (!btn) return;
 				const acao = btn.dataset.acao;
@@ -636,6 +928,15 @@ function criarClasseGerenciador() {
 					preset.triggers ??= [];
 					preset.triggers.push(criarTriggerVazio({ tipo: "efeito", alvo: "", negar: false }));
 					this.render({ force: true });
+				} else if (acao === "escolher-trigger") {
+					const row = btn.closest("[data-trigger-id]");
+					const trg = preset.triggers?.find((t) => t.id === row?.dataset.triggerId);
+					if (trg && trg.tipo !== "vida") {
+						abrirSeletorTrigger(this.actor, trg.tipo, trg.alvo, btn, (val) => {
+							trg.alvo = val;
+							this.render({ force: true });
+						});
+					}
 				} else if (acao === "remover-trigger") {
 					const row = btn.closest("[data-trigger-id]");
 					preset.triggers = (preset.triggers ?? []).filter((t) => t.id !== row?.dataset.triggerId);
@@ -645,6 +946,7 @@ function criarClasseGerenciador() {
 		}
 
 		async close(options) {
+			fecharSeletorTrigger();
 			janelasAbertas.delete(this.actor.id);
 			return super.close(options);
 		}

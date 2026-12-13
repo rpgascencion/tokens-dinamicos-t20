@@ -86,13 +86,23 @@ export function criarPresetVazio(parcial = {}) {
 	};
 }
 
-/** Cria uma condição de trigger normalizada. */
+/** Cria uma condição de trigger normalizada (efeito, item ou vida). */
 export function criarTriggerVazio(parcial = {}) {
+	const tipo = ["efeito", "item", "vida"].includes(parcial.tipo) ? parcial.tipo : "efeito";
+	const operadoresValidos = ["lte", "lt", "gte", "gt", "eq"];
+	const operador = operadoresValidos.includes(parcial.operador) ? parcial.operador : "lte";
+	const unidade = parcial.unidade === "abs" ? "abs" : "pct";
+	const valorNum = Number(parcial.valor);
+	const valor = Number.isFinite(valorNum) ? valorNum : 50;
+
 	return {
 		id: parcial.id || gerarId("trg"),
-		tipo: parcial.tipo === "item" ? "item" : "efeito",
+		tipo,
 		alvo: String(parcial.alvo ?? "").trim(),
-		negar: Boolean(parcial.negar)
+		negar: Boolean(parcial.negar),
+		operador,
+		valor,
+		unidade
 	};
 }
 

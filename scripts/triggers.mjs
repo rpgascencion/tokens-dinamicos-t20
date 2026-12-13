@@ -23,16 +23,42 @@ export function itemEstaEquipado(item) {
 	return Boolean(sys.equipado);
 }
 
+/** Lê os PV atuais e máximos do ator (compatível com personagens e ameaças/bosses do T20). */
+export function lerVidaAtor(actor) {
+	const fontes = [
+		actor?.system?.attributes?.pv,
+		actor?.system?.resources?.pv,
+		actor?.system?.pv
+	];
+	for (const obj of fontes) {
+		if (obj && typeof obj === "object" && (obj.value !== undefined || obj.max !== undefined)) {
+			const atual = Number(obj.value) || 0;
+			const max = Number(obj.max) || 0;
+			const pct = max > 0 ? (atual / max) * 100 : (atual > 0 ? 100 : 0);
+			return { atual, max, pct };
+		}
+	}
+	return null;
+}
+
+/** Verifica se uma definição de trigger está preenchida e válida para avaliação. */
+export function triggerEhValido(t) {
+	if (!t) return false;
+	if (t.tipo === "vida") return Number.isFinite(Number(t.valor));
+	return normalizar(t.alvo).length > 0;
+}
+
 /**
- * Coleta um retrato instantâneo dos efeitos ativos (incluindo status/condições)
- * e itens equipados de um ator para avaliação de triggers.
+ * Coleta um retrato instantâneo dos efeitos ativos (incluindo status/condições),
+ * itens equipados e vida (PV) de um ator para avaliação de triggers.
  */
 export function coletarEstadoAtor(actor) {
 	const efeitosAtivos = new Set();
 	const itensEquipados = new Set();
 	const itensNoAtor = new Set();
+	const vida = lerVidaAtor(actor);
 
-	if (!actor) return { efeitosAtivos, itensEquipados, itensNoAtor };
+	if (!actor) return { efeitosAtivos, itensEquipados, itensNoAtor, vida };
 
 	// Efeitos ativos aplicados no ator (próprios + transferidos de itens/habilidades)
 	const listaEfeitos = [];
@@ -80,12 +106,29 @@ export function coletarEstadoAtor(actor) {
 		}
 	}
 
-	return { efeitosAtivos, itensEquipados, itensNoAtor };
+	return { efeitosAtivos, itensEquipados, itensNoAtor, vida };
 }
 
 /** Avalia uma condição individual contra o estado atual do ator. */
 export function condicaoSatisfeita(cond, estado) {
-	const alvo = normalizar(cond?.alvo);
+	if (!cond) return false;
+	if (cond.tipo === "vida") {
+		if (!estado?.vida) return false;
+		const atual = cond.unidade === "abs" ? estado.vida.atual : estado.vida.pct;
+		const limite = Number(cond.valor);
+		if (!Number.isFinite(limite)) return false;
+		const eps = 1e-6;
+		switch (cond.operador) {
+			case "lt":  return atual < limite - eps;
+			case "gte": return atual >= limite - eps;
+			case "gt":  return atual > limite + eps;
+			case "eq":  return Math.abs(atual - limite) <= (cond.unidade === "abs" ? eps : 0.05);
+			case "lte":
+			default:    return atual <= limite + eps;
+		}
+	}
+
+	const alvo = normalizar(cond.alvo);
 	if (!alvo) return false;
 	const presente = cond.tipo === "item"
 		? estado.itensEquipados.has(alvo)
@@ -95,7 +138,7 @@ export function condicaoSatisfeita(cond, estado) {
 
 /** Verifica se todos (ou qualquer um) os triggers válidos de um preset estão satisfeitos. */
 export function presetTriggerAtivo(preset, estado) {
-	const validos = (preset?.triggers ?? []).filter((t) => normalizar(t?.alvo).length > 0);
+	const validos = (preset?.triggers ?? []).filter(triggerEhValido);
 	if (!validos.length) return false;
 	if (preset.modoTrigger === "any") {
 		return validos.some((c) => condicaoSatisfeita(c, estado));
@@ -119,7 +162,7 @@ export function avaliarTriggers(config, estado) {
 	const presets = Array.isArray(config?.presets) ? config.presets : [];
 	const candidatos = presets
 		.map((preset, indice) => ({ preset, indice }))
-		.filter(({ preset }) => (preset.triggers ?? []).some((t) => normalizar(t?.alvo).length > 0))
+		.filter(({ preset }) => (preset.triggers ?? []).some(triggerEhValido))
 		.sort((a, b) => {
 			const pa = Number(a.preset.prioridade) || 0;
 			const pb = Number(b.preset.prioridade) || 0;
@@ -341,17 +384,20 @@ export async function aplicarPresetNoAtor(actor, preset, { porTrigger = false, a
 			estadoAtualToken
 		});
 
+		const nextConfig = {
+			...config,
+			activePresetId: preset.id,
+			activeTriggerId: porTrigger ? preset.id : null,
+			basePresetId: (!porTrigger && atualizarBase) ? preset.id : config.basePresetId,
+			escalaGerenciada: proximaEscalaGerenciada
+		};
+
 		if (ehUnlinked) {
 			if (Object.keys(tokenData).length) await tokenDoc.update(tokenData);
-			if (preset.aplicarAvatar && preset.avatarSrc) await actor.update({ img: preset.avatarSrc });
+			const unlinkedActorUpdate = { [`flags.${MOD}.${FLAG_CONFIG}`]: nextConfig };
+			if (preset.aplicarAvatar && preset.avatarSrc) unlinkedActorUpdate.img = preset.avatarSrc;
+			await actor.update(unlinkedActorUpdate);
 		} else {
-			const nextConfig = {
-				...config,
-				activePresetId: preset.id,
-				activeTriggerId: porTrigger ? preset.id : null,
-				basePresetId: (!porTrigger && atualizarBase) ? preset.id : config.basePresetId,
-				escalaGerenciada: proximaEscalaGerenciada
-			};
 			const update = {
 				...actorData,
 				[`flags.${MOD}.${FLAG_CONFIG}`]: nextConfig
@@ -381,16 +427,20 @@ export async function restaurarOriginalNoAtor(actor, { tokenDoc = null } = {}) {
 		if (!config.originalBackup) return false;
 		const { tokenData, actorData } = montarPatchesOriginal(config.originalBackup);
 
+		const nextConfig = {
+			...config,
+			activePresetId: null,
+			activeTriggerId: null,
+			basePresetId: null,
+			escalaGerenciada: null
+		};
+
 		if (tokenDoc && !tokenDoc.actorLink) {
 			if (Object.keys(tokenData).length) await tokenDoc.update(tokenData);
+			const unlinkedUpdate = { [`flags.${MOD}.${FLAG_CONFIG}`]: nextConfig };
+			if (config.originalBackup.avatarSrc) unlinkedUpdate.img = config.originalBackup.avatarSrc;
+			await actor.update(unlinkedUpdate);
 		} else {
-			const nextConfig = {
-				...config,
-				activePresetId: null,
-				activeTriggerId: null,
-				basePresetId: null,
-				escalaGerenciada: null
-			};
 			await actor.update({
 				...actorData,
 				[`flags.${MOD}.${FLAG_CONFIG}`]: nextConfig
@@ -437,6 +487,7 @@ export async function reavaliarTriggersAtor(actor, { forcar = false } = {}) {
 	const config = lerConfig(alvo);
 	if (!config.presets.length) return null;
 
+	const tokenDoc = alvo.isToken ? alvo.token : null;
 	const estado = coletarEstadoAtor(alvo);
 	const resultado = avaliarTriggers(config, estado);
 	if (!resultado) return null;
@@ -445,17 +496,17 @@ export async function reavaliarTriggersAtor(actor, { forcar = false } = {}) {
 		if (!forcar && config.activeTriggerId === resultado.preset.id && config.activePresetId === resultado.preset.id) {
 			return resultado;
 		}
-		await aplicarPresetNoAtor(alvo, resultado.preset, { porTrigger: true, atualizarBase: false });
+		await aplicarPresetNoAtor(alvo, resultado.preset, { porTrigger: true, atualizarBase: false, tokenDoc });
 		return resultado;
 	}
 
 	if (resultado.acao === "reverter-base") {
-		await aplicarPresetNoAtor(alvo, resultado.preset, { porTrigger: false, atualizarBase: false });
+		await aplicarPresetNoAtor(alvo, resultado.preset, { porTrigger: false, atualizarBase: false, tokenDoc });
 		return resultado;
 	}
 
 	if (resultado.acao === "reverter-original") {
-		await restaurarOriginalNoAtor(alvo);
+		await restaurarOriginalNoAtor(alvo, { tokenDoc });
 		return resultado;
 	}
 
