@@ -53,12 +53,17 @@ export function configVazia() {
 		activePresetId: null,
 		activeTriggerId: null,
 		originalBackup: null,
+		escalaGerenciada: null,
 		presets: []
 	};
 }
 
 /** Cria um preset novo com valores padrão seguros. */
 export function criarPresetVazio(parcial = {}) {
+	const escRaw = parcial.escala;
+	const escNum = (escRaw === null || escRaw === undefined || escRaw === "")
+		? null
+		: (Number.isFinite(Number(escRaw)) && Number(escRaw) > 0 ? Number(escRaw) : null);
 	return {
 		id: parcial.id || gerarId("preset"),
 		nome: String(parcial.nome ?? "Nova Forma").trim() || "Nova Forma",
@@ -66,7 +71,7 @@ export function criarPresetVazio(parcial = {}) {
 		avatarSrc: String(parcial.avatarSrc ?? ""),
 		aplicarAvatar: Boolean(parcial.aplicarAvatar),
 		aplicarEscala: Boolean(parcial.aplicarEscala),
-		escala: Number.isFinite(Number(parcial.escala)) && Number(parcial.escala) > 0 ? Number(parcial.escala) : 1,
+		escala: escNum,
 		largura: Number.isFinite(Number(parcial.largura)) && Number(parcial.largura) > 0 ? Number(parcial.largura) : null,
 		altura: Number.isFinite(Number(parcial.altura)) && Number(parcial.altura) > 0 ? Number(parcial.altura) : null,
 		ring: parcial.ring ? structuredClone(parcial.ring) : null,
@@ -102,6 +107,7 @@ export function lerConfig(actor) {
 		activePresetId: bruto.activePresetId ?? null,
 		activeTriggerId: bruto.activeTriggerId ?? null,
 		originalBackup: bruto.originalBackup ? structuredClone(bruto.originalBackup) : null,
+		escalaGerenciada: bruto.escalaGerenciada ? structuredClone(bruto.escalaGerenciada) : null,
 		presets
 	};
 }
@@ -114,6 +120,7 @@ export async function salvarConfig(actor, config) {
 		activePresetId: config.activePresetId ?? null,
 		activeTriggerId: config.activeTriggerId ?? null,
 		originalBackup: config.originalBackup ? structuredClone(config.originalBackup) : null,
+		escalaGerenciada: config.escalaGerenciada ? structuredClone(config.escalaGerenciada) : null,
 		presets: (config.presets ?? []).map(criarPresetVazio)
 	};
 	await actor.setFlag(MOD, FLAG_CONFIG, limpa);

@@ -79,7 +79,7 @@ export function abrirMenuRapido(actor, anchorEl, { tokenDoc = null } = {}) {
 		const dica = [
 			p.nome,
 			p.aplicarAvatar && p.avatarSrc ? "• Troca retrato" : "",
-			p.aplicarEscala ? `• Escala ${p.escala}x` : "",
+			p.aplicarEscala ? `• Dimensões ${p.largura ?? p.escala ?? 1}×${p.altura ?? p.escala ?? 1}q${p.escala ? ` (escala ${p.escala}x)` : ""}` : "",
 			resumoTrigger ? `• Trigger: ${resumoTrigger}` : ""
 		].filter(Boolean).join("\n");
 
@@ -405,12 +405,13 @@ function criarClasseGerenciador() {
 
 					${p.aplicarEscala ? `
 						<div class="tdt20-row tdt20-escala-row">
-							<label class="tdt20-lbl">Escala</label>
-							<input type="number" data-field="escala" value="${p.escala ?? 1}" min="0.2" max="5" step="0.1" title="Escala da imagem (ex: 1, 1.3, 2)" />
-							<label class="tdt20-sublbl">Largura (q)</label>
-							<input type="number" data-field="largura" value="${p.largura ?? ""}" min="0.5" max="10" step="0.5" placeholder="atual" title="Largura no grid em quadrados (vazio = não altera)" />
-							<label class="tdt20-sublbl">Altura (q)</label>
-							<input type="number" data-field="altura" value="${p.altura ?? ""}" min="0.5" max="10" step="0.5" placeholder="atual" title="Altura no grid em quadrados (vazio = não altera)" />
+							<label class="tdt20-lbl" title="Dimensões (Espaços da Grade) no Foundry">Grade</label>
+							<label class="tdt20-sublbl">Largura</label>
+							<input type="number" data-field="largura" value="${p.largura ?? p.escala ?? 1}" min="0.5" max="10" step="0.5" title="Dimensões (Espaços da Grade) — Largura em quadrados" />
+							<label class="tdt20-sublbl">Altura</label>
+							<input type="number" data-field="altura" value="${p.altura ?? p.escala ?? 1}" min="0.5" max="10" step="0.5" title="Dimensões (Espaços da Grade) — Altura em quadrados" />
+							<label class="tdt20-sublbl">Escala</label>
+							<input type="number" data-field="escala" value="${p.escala ?? ""}" min="0.2" max="5" step="0.1" placeholder="atual" title="Escala visual da imagem (opcional; vazio = mantém a escala atual do token)" />
 						</div>` : ""}
 
 					<div class="tdt20-triggers-box">
@@ -450,6 +451,12 @@ function criarClasseGerenciador() {
 		}
 
 		_ligarEventos(root) {
+			const lerNumeroPositivo = (val) => {
+				if (String(val ?? "").trim() === "") return null;
+				const n = Number(val);
+				return Number.isFinite(n) && n > 0 ? n : null;
+			};
+
 			// Inputs dos campos do preset e triggers
 			root.addEventListener("change", (ev) => {
 				const target = ev.target;
@@ -461,16 +468,16 @@ function criarClasseGerenciador() {
 					const f = target.dataset.field;
 					if (target.type === "checkbox") {
 						preset[f] = target.checked;
+						if (f === "aplicarEscala" && target.checked) {
+							if (!preset.largura) preset.largura = Number(this.actor.prototypeToken?.width) || 1;
+							if (!preset.altura) preset.altura = Number(this.actor.prototypeToken?.height) || 1;
+						}
 						this.render({ force: true });
 					} else if (f === "prioridade") {
 						preset.prioridade = Number(target.value) || 0;
 						this.render({ force: true });
-					} else if (f === "escala") {
-						const v = Number(target.value);
-						preset.escala = Number.isFinite(v) && v > 0 ? v : 1;
-					} else if (f === "largura" || f === "altura") {
-						const v = Number(target.value);
-						preset[f] = target.value.trim() !== "" && Number.isFinite(v) && v > 0 ? v : null;
+					} else if (f === "escala" || f === "largura" || f === "altura") {
+						preset[f] = lerNumeroPositivo(target.value);
 					} else {
 						preset[f] = target.value;
 						if (f === "tokenSrc" || f === "modoTrigger") this.render({ force: true });
@@ -489,14 +496,17 @@ function criarClasseGerenciador() {
 				}
 			});
 
-			// Atualiza preview de nome/alvo sem precisar perder foco se apertar salvar direto
+			// Atualiza campos em memória imediatamente sem depender de perder foco antes de clicar Salvar
 			root.addEventListener("input", (ev) => {
 				const target = ev.target;
 				const encontrado = this._encontrarPreset(target);
 				if (!encontrado) return;
 				const { preset } = encontrado;
-				if (target.dataset.field === "nome" || target.dataset.field === "tokenSrc" || target.dataset.field === "avatarSrc") {
-					preset[target.dataset.field] = target.value;
+				const f = target.dataset.field;
+				if (f === "nome" || f === "tokenSrc" || f === "avatarSrc") {
+					preset[f] = target.value;
+				} else if (f === "largura" || f === "altura" || f === "escala") {
+					preset[f] = lerNumeroPositivo(target.value);
 				} else if (target.dataset.tfield === "alvo") {
 					const row = target.closest("[data-trigger-id]");
 					const trg = preset.triggers?.find((t) => t.id === row?.dataset.triggerId);
@@ -530,8 +540,8 @@ function criarClasseGerenciador() {
 						tokenSrc: snap.tokenSrc,
 						avatarSrc: snap.avatarSrc,
 						aplicarAvatar: false,
-						aplicarEscala: snap.escala !== 1 || snap.largura !== 1 || snap.altura !== 1,
-						escala: snap.escala,
+						aplicarEscala: false,
+						escala: null,
 						largura: snap.largura,
 						altura: snap.altura,
 						ring: snap.ring,

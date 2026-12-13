@@ -171,30 +171,84 @@ export function capturarSnapshotAtor(actor) {
 	};
 }
 
+/** Lê dimensões e escala atuais de um token ou prototypeToken. */
+export function lerDimensoesAtuais(tokenOuProto) {
+	if (!tokenOuProto) return { width: 1, height: 1, scaleX: 1, scaleY: 1 };
+	const tex = tokenOuProto.texture ?? {};
+	return {
+		width: Number(tokenOuProto.width ?? 1) || 1,
+		height: Number(tokenOuProto.height ?? 1) || 1,
+		scaleX: Number(tex.scaleX ?? 1) || 1,
+		scaleY: Number(tex.scaleY ?? 1) || 1
+	};
+}
+
+/** Compara apenas os campos de dimensão/escala que o módulo efetivamente aplicou. */
+function dimensoesAindaSaoNossas(atual, aplicada) {
+	if (!atual || !aplicada) return false;
+	const eq = (a, b) => Math.abs(Number(a) - Number(b)) < 0.001;
+	for (const k of ["width", "height", "scaleX", "scaleY"]) {
+		if (aplicada[k] !== undefined && !eq(atual[k], aplicada[k])) return false;
+	}
+	return true;
+}
+
 /**
  * Monta os patches de atualização para o ator (`prototypeToken` + opcional `img`)
  * e para os tokens colocados na cena.
+ *
+ * Regras de tamanho/escala:
+ * - Se `preset.aplicarEscala` for `false`: NUNCA sobrescreve escala/dimensões já alteradas no token.
+ *   Só reverte dimensões se o preset anterior do próprio módulo as tiver alterado E o token ainda
+ *   estiver exatamente com os valores que o módulo aplicou (sem alteração externa no meio tempo).
+ * - Se `preset.aplicarEscala` for `true`: SEMPRE atualiza `width` e `height` (Dimensões — Espaços da Grade),
+ *   usando `largura`/`altura` (ou `escala` como fallback caso só escala tenha sido informada), e só mexe em
+ *   `texture.scaleX`/`scaleY` se `escala` estiver preenchida (ou se o usuário mudou escala visual).
  */
-export function montarPatchesPreset(preset, backupOriginal = null) {
+export function montarPatchesPreset(preset, opts = {}) {
+	const { escalaGerenciada = null, estadoAtualToken = null } = (opts && typeof opts === "object") ? opts : {};
 	const tokenData = {};
+	let proximaEscalaGerenciada = null;
+
 	if (preset.tokenSrc) {
 		tokenData["texture.src"] = preset.tokenSrc;
 	}
 
 	if (preset.aplicarEscala) {
-		const esc = Number(preset.escala) > 0 ? Number(preset.escala) : 1;
-		tokenData["texture.scaleX"] = esc;
-		tokenData["texture.scaleY"] = esc;
-		if (Number(preset.largura) > 0) tokenData.width = Number(preset.largura);
-		if (Number(preset.altura) > 0) tokenData.height = Number(preset.altura);
-	} else if (backupOriginal) {
-		// Ao voltar de um preset que alterou escala para um que não altera, restaura escala original
-		if (Number.isFinite(Number(backupOriginal.escala))) {
-			tokenData["texture.scaleX"] = Number(backupOriginal.escala);
-			tokenData["texture.scaleY"] = Number(backupOriginal.escala);
+		const esc = Number(preset.escala) > 0 ? Number(preset.escala) : null;
+		const largura = Number(preset.largura) > 0 ? Number(preset.largura) : (esc ?? 1);
+		const altura = Number(preset.altura) > 0 ? Number(preset.altura) : (esc ?? 1);
+
+		// Sempre atualiza Dimensões (Espaços da Grade): Largura e Altura
+		tokenData.width = largura;
+		tokenData.height = altura;
+
+		const aplicada = { width: largura, height: altura };
+		// Só altera escala visual se explicitamente preenchida (quando largura/altura já foram informadas)
+		// ou se apenas escala visual foi definida e for diferente da largura (evita dobrar tamanho no Foundry)
+		if (esc !== null && (Number(preset.largura) > 0 || Number(preset.altura) > 0)) {
+			tokenData["texture.scaleX"] = esc;
+			tokenData["texture.scaleY"] = esc;
+			aplicada.scaleX = esc;
+			aplicada.scaleY = esc;
 		}
-		if (Number(backupOriginal.largura) > 0) tokenData.width = Number(backupOriginal.largura);
-		if (Number(backupOriginal.altura) > 0) tokenData.height = Number(backupOriginal.altura);
+
+		proximaEscalaGerenciada = {
+			antes: escalaGerenciada?.antes
+				? structuredClone(escalaGerenciada.antes)
+				: (estadoAtualToken ? structuredClone(estadoAtualToken) : null),
+			aplicada
+		};
+	} else if (escalaGerenciada?.antes && escalaGerenciada?.aplicada) {
+		// Só reverte se ninguém alterou manualmente a escala/tamanho do token depois do nosso preset
+		if (!estadoAtualToken || dimensoesAindaSaoNossas(estadoAtualToken, escalaGerenciada.aplicada)) {
+			const { antes, aplicada } = escalaGerenciada;
+			if (aplicada.width !== undefined && Number(antes.width) > 0) tokenData.width = Number(antes.width);
+			if (aplicada.height !== undefined && Number(antes.height) > 0) tokenData.height = Number(antes.height);
+			if (aplicada.scaleX !== undefined && Number(antes.scaleX) > 0) tokenData["texture.scaleX"] = Number(antes.scaleX);
+			if (aplicada.scaleY !== undefined && Number(antes.scaleY) > 0) tokenData["texture.scaleY"] = Number(antes.scaleY);
+		}
+		proximaEscalaGerenciada = null;
 	}
 
 	if (preset.ring && typeof preset.ring === "object") {
@@ -218,7 +272,7 @@ export function montarPatchesPreset(preset, backupOriginal = null) {
 		actorData.img = preset.avatarSrc;
 	}
 
-	return { tokenData, actorData };
+	return { tokenData, actorData, proximaEscalaGerenciada };
 }
 
 /** Monta os patches para restaurar o backup original do ator. */
@@ -277,7 +331,15 @@ export async function aplicarPresetNoAtor(actor, preset, { porTrigger = false, a
 		}
 
 		const ehUnlinked = Boolean(tokenDoc && !tokenDoc.actorLink);
-		const { tokenData, actorData } = montarPatchesPreset(preset, config.originalBackup);
+		const refToken = tokenDoc
+			?? canvas?.scene?.tokens?.find((t) => t.actorId === actor.id && t.actorLink)
+			?? actor.prototypeToken;
+		const estadoAtualToken = lerDimensoesAtuais(refToken);
+
+		const { tokenData, actorData, proximaEscalaGerenciada } = montarPatchesPreset(preset, {
+			escalaGerenciada: config.escalaGerenciada,
+			estadoAtualToken
+		});
 
 		if (ehUnlinked) {
 			if (Object.keys(tokenData).length) await tokenDoc.update(tokenData);
@@ -287,7 +349,8 @@ export async function aplicarPresetNoAtor(actor, preset, { porTrigger = false, a
 				...config,
 				activePresetId: preset.id,
 				activeTriggerId: porTrigger ? preset.id : null,
-				basePresetId: (!porTrigger && atualizarBase) ? preset.id : config.basePresetId
+				basePresetId: (!porTrigger && atualizarBase) ? preset.id : config.basePresetId,
+				escalaGerenciada: proximaEscalaGerenciada
 			};
 			const update = {
 				...actorData,
@@ -325,7 +388,8 @@ export async function restaurarOriginalNoAtor(actor, { tokenDoc = null } = {}) {
 				...config,
 				activePresetId: null,
 				activeTriggerId: null,
-				basePresetId: null
+				basePresetId: null,
+				escalaGerenciada: null
 			};
 			await actor.update({
 				...actorData,
