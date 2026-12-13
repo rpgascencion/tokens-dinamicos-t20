@@ -141,9 +141,20 @@ test("modoTrigger 'any' (OU) e negação (negar: true) funcionam corretamente", 
 	assert.equal(condicaoSatisfeita(condNeg, estado1), true);
 });
 
-test("montarPatchesPreset aplica retrato, escala, tamanho e ring do Tokenizer 2 e restaura original", () => {
-	const backup = { tokenSrc: "orig.webp", avatarSrc: "orig_av.webp", escala: 1, largura: 1, altura: 1 };
-	const preset = criarPresetVazio({
+test("montarPatchesPreset aplica retrato, dimensões da grade, escala e ring, e preserva alterações externas", () => {
+	const estadoInicial = { width: 1, height: 1, scaleX: 1.3, scaleY: 1.3 };
+
+	// 1) Preset SEM aplicarEscala NUNCA mexe em width/height/scale já alterados no token!
+	const presetSemEscala = criarPresetVazio({ nome: "Normal", tokenSrc: "normal.webp", aplicarEscala: false });
+	const res0 = montarPatchesPreset(presetSemEscala, { escalaGerenciada: null, estadoAtualToken: estadoInicial });
+	assert.equal(res0.tokenData["texture.src"], "normal.webp");
+	assert.equal(res0.tokenData.width, undefined);
+	assert.equal(res0.tokenData.height, undefined);
+	assert.equal(res0.tokenData["texture.scaleX"], undefined);
+	assert.equal(res0.proximaEscalaGerenciada, null);
+
+	// 2) Preset COM aplicarEscala SEMPRE altera Dimensões (Espaços da Grade: width/height)
+	const presetGrande = criarPresetVazio({
 		nome: "Forma Selvagem",
 		tokenSrc: "urso.webp",
 		avatarSrc: "urso_av.webp",
@@ -154,17 +165,41 @@ test("montarPatchesPreset aplica retrato, escala, tamanho e ring do Tokenizer 2 
 		altura: 2,
 		ring: { enabled: true, colors: { ring: "#b02b2e" }, subject: { texture: "urso_subj.webp", scale: 1.2 } }
 	});
+	const res1 = montarPatchesPreset(presetGrande, { escalaGerenciada: null, estadoAtualToken: estadoInicial });
+	assert.equal(res1.tokenData["texture.src"], "urso.webp");
+	assert.equal(res1.tokenData.width, 2);
+	assert.equal(res1.tokenData.height, 2);
+	assert.equal(res1.tokenData["texture.scaleX"], 1.5);
+	assert.equal(res1.tokenData["ring.enabled"], true);
+	assert.equal(res1.actorData.img, "urso_av.webp");
+	assert.deepEqual(res1.proximaEscalaGerenciada.antes, estadoInicial);
 
-	const { tokenData, actorData } = montarPatchesPreset(preset, backup);
-	assert.equal(tokenData["texture.src"], "urso.webp");
-	assert.equal(tokenData["texture.scaleX"], 1.5);
-	assert.equal(tokenData.width, 2);
-	assert.equal(tokenData.height, 2);
-	assert.equal(tokenData["ring.enabled"], true);
-	assert.equal(tokenData["ring.colors.ring"], "#b02b2e");
-	assert.equal(actorData.img, "urso_av.webp");
-	assert.equal(actorData["prototypeToken.texture.src"], "urso.webp");
+	// 3) Ao voltar para preset sem aplicarEscala SEM alteração externa, restaura dimensões anteriores (1x1, 1.3)
+	const resVolta = montarPatchesPreset(presetSemEscala, {
+		escalaGerenciada: res1.proximaEscalaGerenciada,
+		estadoAtualToken: { width: 2, height: 2, scaleX: 1.5, scaleY: 1.5 }
+	});
+	assert.equal(resVolta.tokenData.width, 1);
+	assert.equal(resVolta.tokenData.height, 1);
+	assert.equal(resVolta.tokenData["texture.scaleX"], 1.3);
 
+	// 4) Se o usuário/Mestre alterou o tamanho manualmente no meio tempo (ex: 3x3), NÃO sobrescreve!
+	const resPreservado = montarPatchesPreset(presetSemEscala, {
+		escalaGerenciada: res1.proximaEscalaGerenciada,
+		estadoAtualToken: { width: 3, height: 3, scaleX: 1.5, scaleY: 1.5 }
+	});
+	assert.equal(resPreservado.tokenData.width, undefined);
+	assert.equal(resPreservado.tokenData.height, undefined);
+	assert.equal(resPreservado.tokenData["texture.scaleX"], undefined);
+
+	// 5) Preset legado com aplicarEscala=true e só escala=2 (sem largura/altura) ainda atualiza width/height da grade!
+	const presetLegado = criarPresetVazio({ nome: "Gigante", tokenSrc: "gig.webp", aplicarEscala: true, escala: 2 });
+	const resLeg = montarPatchesPreset(presetLegado, { escalaGerenciada: null, estadoAtualToken: estadoInicial });
+	assert.equal(resLeg.tokenData.width, 2);
+	assert.equal(resLeg.tokenData.height, 2);
+	assert.equal(resLeg.tokenData["texture.scaleX"], undefined); // não dobra o tamanho visual em cima do 2x2
+
+	const backup = { tokenSrc: "orig.webp", avatarSrc: "orig_av.webp", escala: 1, largura: 1, altura: 1 };
 	const orig = montarPatchesOriginal(backup);
 	assert.equal(orig.tokenData["texture.src"], "orig.webp");
 	assert.equal(orig.actorData.img, "orig_av.webp");
