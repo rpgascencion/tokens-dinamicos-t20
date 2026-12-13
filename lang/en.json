@@ -17,6 +17,8 @@
       "CabecalhoDica": "Shows the 'Tokens' button in the actor sheet title bar for quick switching and setup.",
       "HudNome": "Show shortcut in Token HUD",
       "HudDica": "Shows a quick-switch button when right-clicking a token on the canvas.",
+      "AcoesHudNome": "Show button in T20 Actions HUD (t20-acoes-hud)",
+      "AcoesHudDica": "Adds a quick token-switch button in the header of the T20 - HUD de Ações module (both compact and wide layouts).",
       "NotificarNome": "Notify trigger switches",
       "NotificarDica": "Shows a brief notification when an Active Effect or equipped item automatically switches the token.",
       "JogadoresNome": "Allow players to configure",

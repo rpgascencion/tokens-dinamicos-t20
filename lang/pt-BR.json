@@ -17,6 +17,8 @@
       "CabecalhoDica": "Mostra o botão 'Tokens' na barra de título da ficha de personagem/ameaça para troca rápida e configuração.",
       "HudNome": "Atalho no Token HUD (mapa)",
       "HudDica": "Mostra o botão de troca rápida ao clicar com o botão direito no token na cena.",
+      "AcoesHudNome": "Botão na HUD de Ações (t20-acoes-hud)",
+      "AcoesHudDica": "Adiciona o botão de troca rápida de tokens no cabeçalho do módulo T20 - HUD de Ações (nos estilos compacto e largo).",
       "NotificarNome": "Notificar trocas por trigger",
       "NotificarDica": "Exibe uma notificação discreta quando um efeito ativo ou item equipado trocar o token automaticamente.",
       "JogadoresNome": "Permitir que jogadores configurem",
